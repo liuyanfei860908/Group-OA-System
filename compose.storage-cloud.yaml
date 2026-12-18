@@ -1,0 +1,33 @@
+services:
+  app:
+    image: ${MOUMOU_APP_IMAGE:-moumou-app:latest}
+    environment:
+      HOST_STORAGE_URL: http://storage:17863
+    networks: [default, contract_storage]
+  storage:
+    image: ${MOUMOU_APP_IMAGE:-moumou-app:latest}
+    command: [node, scripts/host-storage.mjs]
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      HOST_STORAGE_TOKEN: ${HOST_STORAGE_TOKEN:?请配置合同存储服务令牌}
+      HOST_STORAGE_BIND: 0.0.0.0
+      HOST_STORAGE_ROOT: ${HOST_STORAGE_ROOT:?请配置服务器上的合同存储根目录}
+    volumes:
+      - type: bind
+        source: ${HOST_STORAGE_ROOT}
+        target: ${HOST_STORAGE_ROOT}
+        bind:
+          create_host_path: false
+    networks: [contract_storage]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:17863/directories',{headers:{Authorization:'Bearer '+process.env.HOST_STORAGE_TOKEN}}).then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+networks:
+  contract_storage:
+    internal: true

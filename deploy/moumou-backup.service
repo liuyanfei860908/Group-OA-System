@@ -1,0 +1,17 @@
+[Unit]
+Description=Moumou backup scheduler
+After=docker.service
+Requires=docker.service
+
+[Service]
+WorkingDirectory=/opt/moumou
+ExecStart=/usr/bin/node /opt/moumou/scripts/backup-worker.mjs
+Restart=on-failure
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

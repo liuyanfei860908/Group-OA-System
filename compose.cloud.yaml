@@ -1,0 +1,27 @@
+services:
+  app:
+    ports: !reset []
+    environment:
+      APP_ORIGIN: https://${CLOUD_DOMAIN:?在 .env 中配置 CLOUD_DOMAIN}
+      COOKIE_SECURE: '1'
+      TRUST_PROXY: '1'
+      CHAT_TURN_URLS: ${CHAT_TURN_URLS:-}
+      CHAT_TURN_SECRET: ${CHAT_TURN_SECRET:-}
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      CLOUD_DOMAIN: ${CLOUD_DOMAIN:?在 .env 中配置 CLOUD_DOMAIN}
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./deploy/Caddyfile.cloud:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  caddy_data:
+  caddy_config:

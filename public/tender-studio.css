@@ -1,0 +1,36 @@
+.bid-top,.bid-side {padding:14px 16px}
+.bid-top nav,.bid-line,.bid-foot,.bid-stats {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bid-line {padding:6px 0;overflow-wrap:anywhere}
+.bid-line>:first-child {flex:1}
+.bid-top nav {margin-top:8px}
+.bid-top nav button {flex:1;white-space:nowrap;background:transparent;border-color:transparent;color:var(--muted)}
+.bid-top nav button[aria-current=step] {color:var(--primary);background:var(--accent-tint);border-color:var(--line)}
+.bid-top [data-feedback]:not(:empty) {margin-top:10px;color:var(--primary);white-space:pre-wrap}
+.bid-top [data-save],.bid-top span,.bid-side p,.bid-stats small {color:var(--muted);font-size:13px}
+.bid-grid {display:grid;grid-template-columns:minmax(0,1fr) clamp(215px,21%,320px);align-items:start;gap:14px}
+.bid-grid:has(.bid-side:not([open])) {grid-template-columns:minmax(0,1fr) 116px}
+.bid-main {min-width:0}
+.bid-main [hidden],.bid-main section:not([hidden])+.bid-empty {display:none!important}
+.bid-side {position:sticky;top:12px;max-height:80vh;overflow:auto;overflow-wrap:anywhere}
+.bid-grid summary {cursor:pointer;font-weight:600;padding:7px 0}
+.bid-grid details+details,.bid-list>div+.bid-list>div {border-top:1px solid var(--line)}
+.bid-grid pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;font:inherit}
+.bid-side progress {width:100%;accent-color:var(--primary)}
+.bid-stats {margin:10px 0 14px;gap:12px}
+.bid-stats>div {padding:12px 16px;flex:1;min-width:124px;background:var(--soft);border:1px solid var(--line);border-radius:var(--corner)}
+.bid-stats strong {display:block;margin-top:5px;font-size:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.bid-grid .button-group {flex-wrap:wrap;gap:6px;margin-block:8px}
+.bid-grid .button-group :is(input,select) {width:auto;max-width:100%}
+.bid-scroll,.bid-list {overflow:auto;max-height:46vh}
+.bid-scroll table {min-width:820px}
+.bid-scroll :is(th,td) {padding:5px;min-width:78px}
+.bid-scroll input {padding:5px;font-size:13px}
+.bid-list>div {padding:9px}
+.bid-list label {display:block;margin-top:4px}
+.bid-foot {justify-content:space-between}
+.bid-grid textarea[name=content] {line-height:1.8}
+.bid-main:has([data-price]:not([hidden])) {overflow-wrap:anywhere}
+@media(max-width:1000px){
+ .bid-grid,.bid-grid:has(.bid-side:not([open])) {grid-template-columns:minmax(0,1fr)}
+ .bid-side {grid-row:1;position:static;max-height:40vh}
+}

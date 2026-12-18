@@ -1,0 +1,59 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: moumou
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?在 .env 中配置 POSTGRES_PASSWORD}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?在 .env 中配置 APP_DB_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/01-init-app.sh:ro
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d moumou -h 127.0.0.1']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  app:
+    build: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 2m
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3000'
+      PGHOST: db
+      PGPORT: '5432'
+      PGDATABASE: moumou
+      PGUSER: moumou
+      PGPASSWORD: ${APP_DB_PASSWORD:?在 .env 中配置 APP_DB_PASSWORD}
+      HOST_STORAGE_URL: ${HOST_STORAGE_URL:-http://host.docker.internal:17863}
+      HOST_STORAGE_TOKEN: ${HOST_STORAGE_TOKEN:-}
+      ATTACHMENT_DIR: /var/lib/moumou/attachments
+      APP_ORIGIN: ${APP_ORIGIN:-}
+      WORKFLOW_WECOM_WEBHOOK_URL: ${WORKFLOW_WECOM_WEBHOOK_URL:-}
+      WORKFLOW_DINGTALK_WEBHOOK_URL: ${WORKFLOW_DINGTALK_WEBHOOK_URL:-}
+      WORKFLOW_DINGTALK_SECRET: ${WORKFLOW_DINGTALK_SECRET:-}
+      BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    ports:
+      - '127.0.0.1:${APP_PORT:-8080}:3000'
+    volumes:
+      - attachments:/var/lib/moumou
+    read_only: true
+    tmpfs:
+      - /tmp:size=1024m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+volumes:
+  postgres_data:
+  attachments:

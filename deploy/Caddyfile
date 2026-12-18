@@ -1,0 +1,9 @@
+{
+	auto_https disable_redirects
+	default_sni {$LAN_ADDRESS}
+}
+
+https://{$LAN_ADDRESS}:8443 {
+	tls internal
+	reverse_proxy app:3000
+}

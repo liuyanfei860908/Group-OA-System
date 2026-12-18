@@ -1,3 +1,24 @@
 # Group OA System
 
-集团办公管理系统，提供项目、合同、发票、款项台账和流程审批功能。
+某某集团 OA 办公系统的公开源码版。包含经营总览、项目与合同管理、发票与款项台账、审批和复核、投标管理、组织权限、个人空间及 Android 客户端源码。
+
+[下载源码 ZIP](https://github.com/liuyanfei860908/Group-OA-System/archive/refs/heads/main.zip)
+
+## 本地启动
+
+使用 Docker 和 Docker Compose，在独立目录和全新数据卷中运行。首次启动会初始化数据库，切勿连接现有业务库。
+
+1. 复制 `.env.example` 为 `.env`。
+2. 为 `POSTGRES_PASSWORD`、`APP_DB_PASSWORD`、`BOOTSTRAP_ADMIN_PASSWORD` 分别设置独立的随机强密码，建议使用 32 位以上随机字母和数字。可调整 `BOOTSTRAP_ADMIN_USERNAME`。
+3. 执行 `docker compose up -d --build`，用 `docker compose ps` 查看服务状态。
+4. 打开 http://127.0.0.1:8080 并用初始化管理员账号登录。通过右上角的帮助入口阅读操作手册。
+5. 使用 `docker compose down` 停止本地服务并保留数据卷。
+
+## 开发与测试
+
+- Node.js 22.12 或更高版本，PostgreSQL 17。使用 `npm ci` 安装锁定的依赖，执行 `npm test` 运行测试。数据库集成测试仅可配置独立测试库，未配置时自动跳过。
+- `public` 存放网页，`src` 存放后端、数据库结构及帮助文档，`scripts` 和 `deploy` 提供运维工具。
+- Android 构建需要 JDK、Android SDK 36 和 Build Tools 36.0.0。请先替换示例域名、包名和对应目录，配置自己的签名密钥及口令文件，按 `android/build.sh` 构建。将包名与签名证书 SHA-256 填入 `src/android-app.json` 后再使用安装包发布功能。
+- 邮箱、外部通知、模型服务和存储需自行配置。请勿提交真实环境配置、密钥、个人资料、附件、日志或数据库备份。
+
+本仓库未附带业务库、生产配置、签名安装包或内部开发历史。第三方代码声明见 [tender-workflow.LICENSE](src/tender-workflow.LICENSE)。

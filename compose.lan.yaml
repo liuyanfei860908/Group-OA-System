@@ -1,0 +1,24 @@
+services:
+  app:
+    ports: !reset []
+    environment:
+      APP_ORIGIN: https://${LAN_ADDRESS:?在 .env 中配置 LAN_ADDRESS}:${LAN_PORT:-8443}
+      COOKIE_SECURE: '1'
+      TRUST_PROXY: '1'
+  https:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      LAN_ADDRESS: ${LAN_ADDRESS:?在 .env 中配置 LAN_ADDRESS}
+    ports:
+      - '${LAN_ADDRESS:?在 .env 中配置 LAN_ADDRESS}:${LAN_PORT:-8443}:8443'
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+volumes:
+  caddy_data:
+  caddy_config:

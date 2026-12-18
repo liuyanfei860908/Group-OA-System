@@ -1,0 +1,33 @@
+{
+  "name": "moumou-project-operations",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "exceljs": "npm:exceljs-hardened@5.1.1",
+    "express": "^5.1.0",
+    "html-to-text": "^10.0.1",
+    "imapflow": "^2.12.2",
+    "jsqr": "1.4.0",
+    "jszip": "3.10.2",
+    "mailparser": "^3.15.4",
+    "multer": "^2.0.2",
+    "nodemailer": "^10.6.6",
+    "pg": "^8.16.3",
+    "qrcode-generator": "2.0.4",
+    "saxes": "5.0.1"
+  },
+  "overrides": {
+    "readdir-glob": {
+      "minimatch": "11.0.11"
+    }
+  }
+}
