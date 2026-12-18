@@ -22,3 +22,9 @@
 - 邮箱、外部通知、模型服务和存储需自行配置。请勿提交真实环境配置、密钥、个人资料、附件、日志或数据库备份。
 
 本仓库未附带业务库、生产配置、签名安装包或内部开发历史。第三方代码声明见 [tender-workflow.LICENSE](src/tender-workflow.LICENSE)。
+
+## 支持项目
+
+如果这个项目对你有帮助，欢迎点亮 Star，或使用微信扫码自愿打赏。感谢你的支持！
+
+<img src="assets/wechat-support.png" width="224" alt="微信打赏二维码">
