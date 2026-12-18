@@ -22,7 +22,7 @@ export PATH="$JAVA_HOME/bin:$PATH"
     --java "$work/generated" --min-sdk-version 29 --target-sdk-version 36 \
     --version-code "$version_code" --version-name "$version_name" "$work/resources.zip"
 javac --release 8 -encoding UTF-8 -classpath "$platform" -d "$work/classes" \
-    "$source_dir/java/net/moumou/platform/MainActivity.java" "$work/generated/net/moumou/platform/R.java"
+    "$source_dir/java/net/moumou/platform/"*.java "$work/generated/net/moumou/platform/R.java"
 jar cf "$work/classes.jar" -C "$work/classes" .
 "$tools/d8" --lib "$platform" --min-api 29 --output "$work/dex" "$work/classes.jar"
 zip -q -j "$work/unsigned.apk" "$work/dex/classes.dex"

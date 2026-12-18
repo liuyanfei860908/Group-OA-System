@@ -358,6 +358,11 @@ export function mountWorkflowDefinitions(app, { pool, transaction, audit, identi
       if (userId === id) stream.write('event: access-change\ndata: {}\n\n');
     }
   }
+  app.on('session-replaced', hash => {
+    for (const stream of catalogListeners.keys()) {
+      if (stream.locals.sessionHash === hash) stream.end('event: session-replaced\ndata: {}\n\n');
+    }
+  });
   app.on('shutdown', () => {
     for (const stream of catalogListeners.keys()) stream.end();
   });
@@ -368,6 +373,7 @@ export function mountWorkflowDefinitions(app, { pool, transaction, audit, identi
     res.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     res.write('retry: 1000\n\n');
+    res.locals.sessionHash = req.sessionHash;
     catalogListeners.set(res, req.user.id);
     const timer = setTimeout(() => res.end(), 45000);
     res.on('close', () => {

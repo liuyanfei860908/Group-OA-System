@@ -560,6 +560,21 @@ nav[aria-label="系统设置"] .row-item > .icon { color: var(--quiet); width: 1
 .error { background: #fff0f2; color: #931f34; }
 .success { background: #e6f7ef; color: #086352; }
 .toast { position: fixed; right: 20px; bottom: 23px; z-index: 10; color: white; background: #112644; padding: 10px 16px; border-radius: 9px; box-shadow: 0 6px 20px #11264444; max-width: min(90vw,440px); }
+.ledger-confirm {
+  position: fixed; z-index: 3000; width: min(350px, calc(100vw - 20px)); display: flex;
+  flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--line);
+  background: var(--white); color: var(--ink); border-radius: 12px; box-shadow: 0 10px 35px #10182838;
+}
+.ledger-confirm::before {
+  content: ''; position: absolute; left: var(--tip); top: -6px; width: 10px; height: 10px;
+  background: inherit; border: solid var(--line); border-width: 1px 0 0 1px; transform: translateX(-50%) rotate(45deg);
+}
+.ledger-confirm.above::before { top: auto; bottom: -6px; transform: translateX(-50%) rotate(225deg); }
+.ledger-confirm [role="status"] { overflow: auto; overflow-wrap: anywhere; font-size: 13px; line-height: 1.55; }
+.ledger-confirm p { margin: 0 0 6px; }
+.ledger-confirm .notice { padding: 6px 8px; margin-bottom: 6px; }
+.ledger-confirm footer { display: flex; justify-content: flex-end; gap: 8px; }
+
 dialog { width: min(680px,calc(100vw - 24px)); max-height: min(90vh,840px); padding: 0; color: var(--ink); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 19px 80px #0b1b3a55; }
 dialog::backdrop { background: #0b1b3a65; }
 .dialog-head { position: sticky; top: 0; z-index: 1; background: white; display: flex; align-items: center; justify-content: space-between; padding: 16px 19px; gap: 10px; border-bottom: 1px solid var(--line); }
@@ -1286,10 +1301,18 @@ html:has(.maintenance) { scrollbar-gutter:stable; }
   .login-area { align-content: start; }
   .login-area > .login-form[hidden] { display: none !important; }
   .login-form { gap: 13px; padding: clamp(20px, 5vw, 30px); }
-  .login-orbits { left: 59%; top: 64%; width: 660px; }
-  .login-graphic { opacity: .76; }
+
   .android-login-download, [data-qr-open] { display: none; }
   .login-form:has(> .login-mode-corner) #login-heading { padding-inline-end: 0; }
+}
+/* Avoid recompositing animated layers behind the form as the keyboard resizes the viewport. */
+@media (max-width: 760px), (pointer: coarse), (hover: none) {
+  .login-graphic, .login-shell::before { display: none; }
+  .login-form {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--login-card-fallback);
+  }
 }
 .android-download-page { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
 .android-download-card { width: min(100%, 460px); display: grid; gap: 14px; padding: clamp(20px, 6vw, 34px); }

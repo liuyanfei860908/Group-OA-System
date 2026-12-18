@@ -37,6 +37,14 @@ export function createPool() {
   return new pg.Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 5000 });
 }
 
+export async function workNotices(pool, user) {
+  const [ledger,tender,proposals,workflows] = await Promise.all([
+    ledgerReviewNotices(pool,user), tenderReviewNotice(pool,user),
+    tenderProposalReviewNotice(pool,user), workflowReviewNotices(pool,user),
+  ]);
+  return [...ledger,...[tender,proposals].filter(Boolean),...workflows];
+}
+
 export function createApp({ pool, attachmentDir, secureCookies = false, appOrigin, trustProxy = false }) {
   const configuredOrigin = appOrigin && new URL(appOrigin).origin;
   if (secureCookies && !configuredOrigin?.startsWith('https://')) {
@@ -80,15 +88,11 @@ export function createApp({ pool, attachmentDir, secureCookies = false, appOrigi
   app.use('/api', express.json({ limit: '256kb' }));
   mountSoftwareVersion(app, pool);
   mountAndroidDownloads(app, { pool, attachmentDir });
-  const auth = mountPlatform(app, { pool, secureCookies, checkHostDirectory, listHostDirectories, attachmentDir });
+  const auth = mountPlatform(app, { pool, workNotices, secureCookies, checkHostDirectory, listHostDirectories, attachmentDir });
   mountLedger(app, { pool, auth, permit, audit, attachmentDir });
   mountReviewInbox(app, { pool, transaction, audit });
   app.get('/api/notifications', async (req,res) => {
-    const [ledger,tender,proposals,workflows]=await Promise.all([
-      ledgerReviewNotices(pool,req.user),tenderReviewNotice(pool,req.user),
-      tenderProposalReviewNotice(pool,req.user),workflowReviewNotices(pool,req.user),
-    ]);
-    res.json({ muted:req.user.notificationsMuted, reviews:[...ledger,...[tender,proposals].filter(Boolean),...workflows] });
+    res.json({ muted:req.user.notificationsMuted, reviews:await workNotices(pool,req.user) });
   });
   app.put('/api/notifications/settings', async (req,res) => {
     const muted=req.body?.muted;

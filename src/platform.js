@@ -244,6 +244,25 @@ export async function bootstrapAdmin(pool, { username, password }) {
   });
 }
 
+function clientType(req) {
+  return /\bMoumouAndroid(?:\/\d+)?(?:\s|$)/i.test(req.get('user-agent') ?? '') ? 'app' : 'browser';
+}
+
+// Only pre-upgrade sessions lack a type. Serialize first use with password and QR logins.
+async function claimLegacySession(pool, id, hash, type) {
+  return transaction(pool, async db => {
+    await db.query('SELECT id FROM users WHERE id=$1 FOR UPDATE', [id]);
+    await db.query('DELETE FROM sessions WHERE user_id=$1 AND client_type=$2 AND expires_at<=now()', [id,type]);
+    const result = await db.query(`UPDATE sessions SET client_type=$3
+      WHERE user_id=$1 AND token_hash=$2 AND expires_at>now() AND client_type IS NULL
+        AND NOT EXISTS (SELECT FROM sessions WHERE user_id=$1 AND client_type=$3)`, [id,hash,type]);
+    if (result.rowCount) return true;
+    const {rowCount} = await db.query('SELECT FROM sessions WHERE token_hash=$1 AND expires_at>now() AND client_type IS NOT NULL', [hash]);
+    if (!rowCount) await db.query('UPDATE sessions SET replaced_until=expires_at, expires_at=now() WHERE token_hash=$1 AND expires_at>now()', [hash]);
+    return Boolean(rowCount);
+  });
+}
+
 function readSession(req) {
   const token = req.headers.cookie?.split(';').map((part) => part.trim())
     .find((part) => part.startsWith(`${sessionCookie}=`))?.slice(sessionCookie.length + 1);
@@ -264,7 +283,7 @@ function canVerifyPassword(password) {
   return typeof password === 'string' && password.length <= 128;
 }
 
-export function mountPlatform(app, { pool, secureCookies = false, checkHostDirectory, listHostDirectories, attachmentDir }) {
+export function mountPlatform(app, { pool, workNotices, secureCookies = false, checkHostDirectory, listHostDirectories, attachmentDir }) {
   const cookieOptions = { httpOnly: true, sameSite: 'strict', secure: secureCookies, path: '/' };
   const allowedBranches = `${activeBranchIds('u')} AS "allowedBranchIds"`;
   async function lockAccountBranches(db, account) {
@@ -277,13 +296,19 @@ export function mountPlatform(app, { pool, secureCookies = false, checkHostDirec
   async function createSession(db, req, account, method) {
     const token = randomBytes(32).toString('base64url');
     const user = sessionUser(account);
-    await db.query('DELETE FROM sessions WHERE expires_at <= now() OR token_hash = $1', [readSession(req)]);
-    await db.query('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)',
-      [digest(token), user.id, new Date(Date.now() + sessionDuration)]);
-    await audit(db, user, 'login.success', 'users', user.id, { source: req.ip ?? req.socket.remoteAddress ?? 'unknown', method });
-    return { user, token };
+    const type = method === 'qr' ? 'browser' : clientType(req);
+    await db.query('DELETE FROM sessions WHERE COALESCE(replaced_until,expires_at)<=now() OR token_hash=$1', [readSession(req)]);
+    const {rows: replaced} = await db.query(`UPDATE sessions SET replaced_until=expires_at, expires_at=now(), client_type=NULL
+      WHERE user_id=$1 AND client_type=$2 RETURNING token_hash`, [user.id,type]);
+    await db.query('INSERT INTO sessions (token_hash,user_id,expires_at,client_type) VALUES ($1,$2,$3,$4)',
+      [digest(token), user.id, new Date(Date.now() + sessionDuration), type]);
+    await audit(db, user, 'login.success', 'users', user.id, { source: req.ip ?? req.socket.remoteAddress ?? 'unknown', method, clientType:type });
+    return { user, token, replaced };
   }
-  const sendSession = (res, session) => res.cookie(sessionCookie, session.token, { ...cookieOptions, maxAge: sessionDuration }).json(session.user);
+  const sendSession = (res, session) => {
+    for (const row of session.replaced) app.emit('session-replaced', row.token_hash);
+    return res.cookie(sessionCookie, session.token, { ...cookieOptions, maxAge: sessionDuration }).json(session.user);
+  };
   const approveQr = mountQrLogin(app, {
     pool, transaction, cookieOptions, incrementAttempts, sendSession,
     async redeemSession(db, req, approvedSession) {
@@ -293,6 +318,7 @@ export function mountPlatform(app, { pool, secureCookies = false, checkHostDirec
           AND NOT u.must_change_password AND COALESCE(${passwordExpiry} > now(), true)
         FOR UPDATE OF u`, [approvedSession]);
       if (!account || !await lockAccountBranches(db, account)) return;
+      if (!(await db.query('SELECT FROM sessions WHERE token_hash=$1 AND expires_at>now()', [approvedSession])).rowCount) return;
       return createSession(db, req, account, 'qr');
     },
   });
@@ -352,13 +378,18 @@ export function mountPlatform(app, { pool, secureCookies = false, checkHostDirec
     return sendSession(res, session);
   });
 
-  const auth = async (req, _res, next) => {
+  const auth = async (req, res, next) => {
     if (req.user) return next();
     const tokenHash = readSession(req);
     if (!tokenHash) throw new HttpError(401, '请先登录。');
-    const result = await pool.query(`SELECT ${userColumns}, ${allowedBranches}, ${passwordExpiry} <= now() AS "passwordExpired" FROM sessions s JOIN users u ON u.id = s.user_id
+    const result = await pool.query(`SELECT s.client_type, s.replaced_until, ${userColumns}, ${allowedBranches}, ${passwordExpiry} <= now() AS "passwordExpired" FROM sessions s JOIN users u ON u.id = s.user_id
       LEFT JOIN branches b ON b.id = u.branch_id
-      WHERE s.token_hash = $1 AND s.expires_at > now() AND u.active AND u.deleted_at IS NULL`, [tokenHash]);
+      WHERE s.token_hash=$1 AND (s.expires_at>now() OR s.replaced_until>now()) AND u.active AND u.deleted_at IS NULL`, [tokenHash]);
+    const row = result.rows[0];
+    if (row && (row.replaced_until || (!row.client_type &&
+        !await claimLegacySession(pool,row.id,tokenHash,req.path==='/chat/unread' ? 'app' : clientType(req))))) {
+      return res.status(401).json({ code:'SESSION_REPLACED', error:'账号已在另一台同类终端登录，当前设备已退出。' });
+    }
     if (!result.rowCount || result.rows[0].allowedBranchIds?.length === 0) throw new HttpError(401, '登录已失效，请重新登录。');
     if (result.rows[0].passwordExpired) throw new HttpError(401, expiredPasswordMessage);
     req.user = sessionUser(result.rows[0]);
@@ -461,7 +492,7 @@ export function mountPlatform(app, { pool, secureCookies = false, checkHostDirec
     normalizedUsername, activeAdminCount, audit, sectorCatalog });
   const notifyWorkflowAccessChange = mountWorkflowDefinitions(app, { pool, transaction, audit, identity, text, roles:roleDefinitions });
   mountWorkflows(app, { pool, transaction, audit, identity, text });
-  mountChat(app, { pool, transaction });
+  mountChat(app, { pool, transaction, workNotices });
   mountMail(app, { pool, attachmentDir });
   mountPersonalSpace(app, { pool, transaction, audit, text });
   mountTenderModels(app, { pool, transaction, audit, attachmentDir });

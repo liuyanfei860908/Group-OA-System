@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.CookieManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.MimeTypeMap;
 import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
@@ -27,6 +28,8 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -48,10 +51,21 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity {
     private static final String PLATFORM_HOST = "oa.example.com";
-    private static final String HOME = "https://" + PLATFORM_HOST + "/";
+    static final String HOME = "https://" + PLATFORM_HOST + "/";
     private static final int CHOOSE_FILE = 101;
     private static final int CAPTURE_MEDIA = 102;
 
+    private boolean updating;
+    private static final int ALLOW_INSTALL = 104;
+    private static final int ALLOW_BADGE = 103;
+    private static final int WEATHER_LOCATION = 105;
+    private GeolocationPermissions.Callback weatherCallback;
+    private String weatherOrigin;
+    private WebMessagePort badgePort;
+    private int unread = -1;
+    private boolean resumed;
+    private boolean requestingNotifications;
+    private boolean showedNotificationHelp;
     private WebView webView;
     private ProgressBar progress;
     private View connectionError;
@@ -99,17 +113,35 @@ public final class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setGeolocationEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " MoumouAndroid");
+        settings.setUserAgentString(settings.getUserAgentString() + " MoumouAndroid/" + installedVersion());
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false);
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 if (!isPlatform(uri)) return true;
+                if ((HOME + "android/location-settings").equals(uri.toString())) {
+                    if (request.isForMainFrame() && request.hasGesture()) {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:" + getPackageName())));
+                        } catch (ActivityNotFoundException | SecurityException e) {
+                            Toast.makeText(MainActivity.this, "请在系统设置中允许某某OA使用位置", Toast.LENGTH_LONG).show();
+                        }
+                    }
+                    return true;
+                }
+                if ((HOME + "android/message-diagnostics").equals(uri.toString())) {
+                    if (request.isForMainFrame() && request.hasGesture() && "GET".equals(request.getMethod())) {
+                        MessageDiagnostics.open(MainActivity.this);
+                    }
+                    return true;
+                }
                 if (request.isForMainFrame() && "GET".equals(request.getMethod()) && isDownload(uri)) {
                     download(uri);
                     return true;
@@ -119,11 +151,33 @@ public final class MainActivity extends Activity {
 
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                finishWeather(false);
+                closeBadgePort();
                 if (isPlatform(Uri.parse(url))) {
                     retryUrl = url;
                     connectionError.setVisibility(View.GONE);
                     view.setVisibility(View.VISIBLE);
                 }
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                String current = view.getUrl();
+                if (current == null || !isPlatform(Uri.parse(url)) || !isPlatform(Uri.parse(current))) return;
+                closeBadgePort();
+                WebMessagePort[] ports = view.createWebMessageChannel();
+                badgePort = ports[0];
+                badgePort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                    @Override
+                    public void onMessage(WebMessagePort port, WebMessage message) {
+                        if (ports[0] != badgePort || message.getData() == null) return;
+                        String value = message.getData();
+                        if ("off".equals(value)) receiveCount(-1);
+                        else if (value.matches("[0-9]{1,9}")) receiveCount(Integer.parseInt(value));
+                    }
+                });
+                view.postWebMessage(new WebMessage("oa-unread", new WebMessagePort[]{ports[1]}), Uri.parse(HOME));
+                BadgeJob.refresh(MainActivity.this);
             }
 
             @Override
@@ -144,8 +198,30 @@ public final class MainActivity extends Activity {
             }
 
             @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                if (!trustedWeatherPage(origin) || weatherCallback != null || pendingMedia != null ||
+                        requestingNotifications || !resumed) {
+                    callback.invoke(origin, false, false);
+                    return;
+                }
+                weatherCallback = callback;
+                weatherOrigin = origin;
+                if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    finishWeather(true);
+                } else {
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, WEATHER_LOCATION);
+                }
+            }
+
+            @Override
+            public void onGeolocationPermissionsHidePrompt() {
+                weatherCallback = null;
+                weatherOrigin = null;
+            }
+
+            @Override
             public void onPermissionRequest(PermissionRequest request) {
-                if (!isPlatform(request.getOrigin()) || pendingMedia != null) {
+                if (!isPlatform(request.getOrigin()) || pendingMedia != null || weatherCallback != null || requestingNotifications) {
                     request.deny();
                     return;
                 }
@@ -194,6 +270,79 @@ public final class MainActivity extends Activity {
         webView.setDownloadListener((url, agent, disposition, mime, size) -> download(Uri.parse(url)));
     }
 
+    private boolean trustedWeatherPage(String origin) {
+        String url = webView.getUrl();
+        return origin != null && url != null && isPlatform(Uri.parse(origin)) && isPlatform(Uri.parse(url));
+    }
+
+    private void finishWeather(boolean allow) {
+        GeolocationPermissions.Callback callback = weatherCallback;
+        String origin = weatherOrigin;
+        weatherCallback = null;
+        weatherOrigin = null;
+        if (callback != null) callback.invoke(origin, allow && trustedWeatherPage(origin), false);
+    }
+
+    private void closeBadgePort() {
+        if (badgePort != null) badgePort.close();
+        badgePort = null;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (webView.getUrl() != null) BadgeJob.refresh(this);
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        // SPA login may complete after onPageFinished without another page load.
+        if (webView.getUrl() != null) BadgeJob.refresh(this);
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    void receiveCount(int count) {
+        unread = count;
+        syncBadge();
+    }
+
+    void openNotificationSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(this, "请在系统设置中打开某某OA 通知权限", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void syncBadge() {
+        if (requestingNotifications || isFinishing() || isDestroyed()) return;
+        if (resumed && weatherCallback == null && pendingMedia == null && unread >= 0 && Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                !getPreferences(MODE_PRIVATE).getBoolean("askedNotifications", false)) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("askedNotifications", true).apply();
+            requestingNotifications = true;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, ALLOW_BADGE);
+            return;
+        }
+        BadgeJob.sync(this, unread);
+        if (resumed && unread > 0 && !showedNotificationHelp && BadgeJob.blocked(this)) {
+            showedNotificationHelp = true;
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("待办提醒未开启")
+                .setMessage("当前有 " + unread + " 条待办或未读消息。请检查某某OA 的允许通知、未读消息和桌面角标开关。")
+                .setNegativeButton("暂不开启", null)
+                .setPositiveButton("通知设置", (dialog, which) -> openNotificationSettings()).show();
+        }
+    }
+
     private static boolean isPlatform(Uri uri) {
         return "https".equals(uri.getScheme()) && PLATFORM_HOST.equals(uri.getHost())
             && uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443);
@@ -208,6 +357,15 @@ public final class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == WEATHER_LOCATION) {
+            finishWeather(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+            return;
+        }
+        if (requestCode == ALLOW_BADGE) {
+            requestingNotifications = false;
+            syncBadge();
+            return;
+        }
         if (requestCode != CAPTURE_MEDIA || pendingMedia == null) return;
         PermissionRequest request = pendingMedia;
         pendingMedia = null;
@@ -228,6 +386,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == ALLOW_INSTALL) {
+            if (getPackageManager().canRequestPackageInstalls()) startUpgrade();
+            else toast(R.string.install_permission);
+            return;
+        }
         if (requestCode != CHOOSE_FILE || fileResult == null) return;
         ValueCallback<Uri[]> callback = fileResult;
         fileResult = null;
@@ -259,9 +422,57 @@ public final class MainActivity extends Activity {
                 "/api/tenders/(?:drafts|archives)/[0-9]+/export|/api/tenders/drafts/[0-9]+/materials/files/[0-9]+"));
     }
 
+    private long installedVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+        } catch (PackageManager.NameNotFoundException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private void startUpgrade() {
+        if (updating) return;
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            try {
+                startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName())), ALLOW_INSTALL);
+            } catch (ActivityNotFoundException e) {
+                toast(R.string.install_permission);
+            }
+            return;
+        }
+        updating = true;
+        toast(R.string.download_started);
+        downloads.execute(() -> {
+            try {
+                Uri apk = AppUpdate.download(this, installedVersion());
+                runOnUiThread(() -> {
+                    updating = false;
+                    if (isFinishing() || isDestroyed()) return;
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW)
+                            .setDataAndType(apk, "application/vnd.android.package-archive")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                    } catch (ActivityNotFoundException | SecurityException e) {
+                        toast(R.string.install_manual);
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    updating = false;
+                    toast(R.string.update_failed);
+                });
+            }
+        });
+    }
+
     private void download(Uri uri) {
         String path = uri.getEncodedPath();
         if (!isPlatform(uri) || path == null || !(isDownload(uri) || path.matches("/api/attachments/[0-9]+/preview"))) return;
+        if ("/android/download".equals(path)) {
+            startUpgrade();
+            return;
+        }
         String url = uri.toString();
         boolean requiresSession = path.startsWith("/api/");
         String cookie = requiresSession ? CookieManager.getInstance().getCookie(url) : null;
@@ -372,6 +583,8 @@ public final class MainActivity extends Activity {
         if (fileResult != null) fileResult.onReceiveValue(null);
         if (pendingMedia != null) pendingMedia.deny();
         pendingMedia = null;
+        finishWeather(false);
+        closeBadgePort();
         downloads.shutdown();
         ((FrameLayout) webView.getParent()).removeView(webView);
         webView.destroy();

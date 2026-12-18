@@ -112,8 +112,8 @@ export const head = (title, subtitle = '', actions = '') => '<div class="title-r
 export const panel = (title, content, actions = '') => '<section class="panel"><header class="panel-head"><h2>' + escape(title) + '</h2>' + actions + '</header>' + content + '</section>';
 export const table = (columns, rows, noResults = '暂无符合条件的记录') => rows.length ? '<div class="table-wrap"><table><thead><tr>' + columns.map(([label, , cls = '']) =>
   '<th scope="col" class="' + cls + '">' + escape(label) + '</th>'
-).join('') + '</tr></thead><tbody>' + rows.map(row => '<tr>' + columns.map(([, cell, cls = '']) =>
-  '<td class="' + cls + '">' + cell(row) + '</td>'
+).join('') + '</tr></thead><tbody>' + rows.map(row => '<tr>' + columns.map(([label, cell, cls = '']) =>
+  '<td data-column="' + escape(label) + '" class="' + cls + '">' + cell(row) + '</td>'
 ).join('') + '</tr>').join('') + '</tbody></table></div>' : empty(noResults);
 export const details = items => '<dl class="details">' + items.map(([label, value]) => '<div><dt>' + escape(label) + '</dt><dd>' + value + '</dd></div>').join('') + '</dl>';
 export const query = values => {

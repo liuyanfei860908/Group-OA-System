@@ -4,6 +4,7 @@ export const session = { user: null, options: { branches: [], sectors: [], roles
 export const has = permission => session.user?.permissions.includes(permission);
 
 export async function api(path, options = {}) {
+  const actor = session.user;
   const { data, headers, ...request } = options;
   const isFile = data instanceof FormData;
   const response = await fetch('/api' + path, {
@@ -16,6 +17,10 @@ export async function api(path, options = {}) {
     const error = new Error(result.error || (response.status >= 500 ? '服务暂时不可用，请稍后重试' : '操作失败'));
     error.status = response.status;
     error.details = result;
+    if (response.status === 401 && result.code === 'SESSION_REPLACED' && actor === session.user) {
+      session.exitReason = error.message;
+      if (actor) document.dispatchEvent(new Event('session-replaced'));
+    }
     throw error;
   }
   return result;

@@ -1,7 +1,7 @@
 import { api } from './client.js';
 import { avatarMarkup } from './avatar.js?v=company-avatar-label';
 import { escape, icon, query, time } from './ui.js?v=group-video-1';
-import { createNotifications } from './notifications.js?v=workflow-menu-access';
+import { createNotifications } from './notifications.js?v=work-badge-1';
 import { createCalls } from './chat-call.js?v=chat-call-sounds';
 
 const kinds = [
@@ -20,6 +20,28 @@ const mediaLimit = 20 * 1024 * 1024;
 const recordingFormats = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4'];
 
 let widget;
+
+// The Android host transfers a single port to the platform origin after page load.
+let badgePort, badgeValue;
+if (navigator.userAgent.includes('MoumouAndroid')) {
+  // A background job may have changed the launcher since our last foreground count.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && badgeValue !== 'off') badgeValue = undefined;
+  });
+  window.addEventListener('message', event => {
+    if (event.data !== 'oa-unread' || !event.ports.length || event.source) return;
+    badgePort?.close();
+    badgePort = event.ports[0];
+    if (badgeValue !== undefined) badgePort.postMessage(badgeValue);
+  });
+}
+
+export function syncAppBadge(count) {
+  const value = count === null ? 'off' : String(count);
+  if (value === badgeValue) return;
+  badgeValue = value;
+  badgePort?.postMessage(value);
+}
 
 async function readChat(path,controller=new AbortController()) {
   const timer=setTimeout(()=>controller.abort(),10000);
@@ -130,6 +152,7 @@ function createChat(user,reviewCategories) {
 
   const get = selector => node.querySelector(selector);
   const notifications=createNotifications(user,canChat,reviewCategories,{
+    syncAppBadge,
     openChat:()=>setOpen(true),closeChat:()=>{ if (!panel.hidden) setOpen(false); },
   });
   node.prepend(notifications.node);

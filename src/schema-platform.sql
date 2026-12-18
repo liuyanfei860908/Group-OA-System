@@ -82,6 +82,9 @@ CREATE TABLE IF NOT EXISTS sessions (
 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires_at);
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS chat_seen_at timestamptz;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS client_type text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS replaced_until timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS sessions_user_client ON sessions(user_id,client_type) WHERE client_type IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS qr_login_challenges (
   id text PRIMARY KEY,

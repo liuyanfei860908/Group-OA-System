@@ -1,10 +1,13 @@
 <resources>
-    <string name="app_name">某某集团OA办公管理平台</string>
-    <string name="connection_error">暂时无法连接某某集团OA办公管理平台</string>
+    <string name="app_name">某某OA</string>
+    <string name="connection_error">暂时无法连接某某OA</string>
     <string name="retry">重试</string>
     <string name="file_picker_unavailable">无法打开系统文件选择器</string>
     <string name="download_started">正在下载文件</string>
     <string name="download_complete">文件已保存到系统下载目录</string>
     <string name="download_failed">无法开始下载，请稍后重试</string>
     <string name="download_sign_in">请先登录后下载附件</string>
+    <string name="install_permission">更新需要允许某某OA安装应用，请在系统设置中开启。</string>
+    <string name="install_manual">请打开下载目录中的新版安装包确认升级。</string>
+    <string name="update_failed">新版下载或校验失败，请稍后重试。</string>
 </resources>

@@ -15,7 +15,7 @@ const callTones={
   hangup:[[0,0.10,660],[0.12,0.17,390]],
 };
 
-export function createNotifications(user,canChat,reviewCategories,{openChat,closeChat}) {
+export function createNotifications(user,canChat,reviewCategories,{openChat,closeChat,syncAppBadge}) {
   const node=document.createElement('div');
   node.className='notification-controls';
   node.innerHTML=`<div class="notification-entry">
@@ -45,6 +45,7 @@ export function createNotifications(user,canChat,reviewCategories,{openChat,clos
   const status=get('[data-notification-status]');
   const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   let muted=Boolean(user.notificationsMuted);
+  let chatReady=!canChat, workTotal;
   let unread=0, reviews=new Map(), active, chatSeen, reviewSeen;
   let audio, output, nextTone=0, pending, saving=false, disposed=false;
   let callTone, callOutput, callTimer;
@@ -147,6 +148,9 @@ export function createNotifications(user,canChat,reviewCategories,{openChat,clos
   const available=()=>[...(unread ? ['chat'] : []),...(reviewCount() ? ['review'] : [])];
 
   function render() {
+    // The launcher shows the sum, independent of the rotating header label.
+    const combined = unread + (workTotal ?? 0);
+    if (combined > 0 || (chatReady && workTotal !== undefined)) syncAppBadge(combined);
     const types=available();
     if (!types.includes(active)) active=types[0];
     const total=reviewCount();
@@ -175,6 +179,7 @@ export function createNotifications(user,canChat,reviewCategories,{openChat,clos
   }
 
   function updateChat(count,latest) {
+    chatReady=true;
     unread=count;
     if (latest!==undefined) {
       const newest=BigInt(latest || 0);
@@ -204,11 +209,18 @@ export function createNotifications(user,canChat,reviewCategories,{openChat,clos
       const newest=Math.max(0,...result.reviews.map(row=>Date.parse(row.latest) || 0));
       if (reviewSeen!==undefined && newest>reviewSeen) ring('review');
       reviewSeen=Math.max(reviewSeen || 0,newest);
+      workTotal=result.reviews.reduce((sum,row)=>sum+row.count,0);
       reviews=new Map(result.reviews.map(row=>[row.category,row]));
       hint();
       render();
     } catch (error) {
-      if (!controller.signal.aborted) hint(error.status===401 ? '登录已失效' : '无法刷新消息提醒');
+      if (controller.signal.aborted) return;
+      if (error.status===401) {
+        workTotal=undefined;
+        unread=0;
+        syncAppBadge(null);
+      }
+      hint(error.status===401 ? '登录已失效' : '无法刷新消息提醒');
     } finally {
       if (pending===controller) pending=undefined;
     }

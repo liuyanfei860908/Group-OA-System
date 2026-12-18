@@ -1,4 +1,4 @@
-const desktop = matchMedia('(min-width: 701px)');
+const desktop = matchMedia(navigator.userAgent.includes('MoumouAndroid') ? 'not all' : '(min-width: 701px)');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const easing = 'cubic-bezier(.2,.75,.25,1)';
 const primary = 'nav > [data-nav-item] > .nav-link';

@@ -62,6 +62,7 @@ function weatherCard() {
 }
 
 export function bindGroupNews(root,{showModal,submitForm,closeDialog,flash}) {
+  const androidBuild = Number(navigator.userAgent.match(/MoumouAndroid(?:\/(\d+))?/)?.[1] || (navigator.userAgent.includes('MoumouAndroid') ? 1 : 0));
   let items=[], index=0, paused=false, rotation, request=0, weatherRequest=0, weatherDue=0;
   const live = () => root.isConnected;
   let days, placeName='', dayIndex=0, together=false;
@@ -94,7 +95,7 @@ export function bindGroupNews(root,{showModal,submitForm,closeDialog,flash}) {
     if (refreshButton) refreshButton.disabled=true;
     const id=++weatherRequest;
     weatherDue=Date.now()+900000;
-    function status(message,retry=true) {
+    function status(message,retry=true,settings=false) {
       if (!live() || items.length || id!==weatherRequest) return;
       if (refreshButton) {
         refreshButton.disabled=false;
@@ -102,13 +103,25 @@ export function bindGroupNews(root,{showModal,submitForm,closeDialog,flash}) {
         return;
       }
       root.innerHTML='<div class="news-location">'+dateLabel()+'　'+message+
+        (settings?'　<a href="/android/location-settings">应用设置</a>':'')+
         (retry?'　<button type="button" data-locate>重新定位</button>':'')+'</div>';
     }
+    if (androidBuild && androidBuild < 9) return status('请升级某某OA 至 1.0.8 或以上版本以使用定位天气',false);
+    if (androidBuild && !manual && !refreshButton) {
+      let enabled = false;
+      try { enabled = localStorage.getItem('oa-weather-location') === 'yes'; } catch {}
+      if (!enabled) {
+        root.innerHTML='<div class="news-location">'+dateLabel()+
+          '　<button type="button" data-locate>使用大致位置查看天气</button></div>';
+        return;
+      }
+    }
     if (!refreshButton) status('正在获取本地天气…',false);
-    if (!navigator.geolocation) return status('浏览器不支持定位',false);
+    if (!navigator.geolocation) return status(androidBuild?'当前应用环境不支持定位':'浏览器不支持定位',false);
     navigator.geolocation.getCurrentPosition(async ({coords})=>{
       if (!live() || items.length || id!==weatherRequest) return;
       try {
+        if (androidBuild) try { localStorage.setItem('oa-weather-location','yes'); } catch {}
         const place=weatherPlace(coords).catch(()=>'');
         const {hours}=await api('/local-weather',{method:'POST',data:{
           refresh:manual,lat:Number(coords.latitude.toFixed(1)),lon:Number(coords.longitude.toFixed(1))
@@ -124,7 +137,13 @@ export function bindGroupNews(root,{showModal,submitForm,closeDialog,flash}) {
           root.querySelector('[data-weather-place]').textContent=name;
         }
       } catch {status('天气暂不可用');}
-    },error=>status(error.code===1?'请在浏览器中允许位置访问':'暂时无法定位'),{timeout:10000,maximumAge:manual?0:300000});
+    },error=>{
+      if (androidBuild && error.code===1) {
+        try { localStorage.removeItem('oa-weather-location'); } catch {}
+        return status('请在某某OA 的应用权限中允许使用位置',true,true);
+      }
+      status(error.code===1?'请在浏览器中允许位置访问':androidBuild?'请检查手机定位服务后重试':'暂时无法定位');
+    },{timeout:androidBuild?20000:10000,maximumAge:manual?0:300000});
   }
 
   function draw() {

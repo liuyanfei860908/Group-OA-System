@@ -4,6 +4,27 @@
 
 [下载源码 ZIP](https://github.com/liuyanfei860908/Group-OA-System/archive/refs/heads/main.zip)
 
+## 页面预览
+
+以下截图由公开版在浏览器中使用虚构数据生成。手机页面采用 Android 客户端布局，功能入口随账号权限变化。
+
+### 电脑端 · 经营总览
+
+![经营总览中的合同金额、回款进度和分公司收付趋势](assets/screens/desktop.jpg)
+
+### 手机端
+
+| 登录 | 经营总览 | 全部菜单 | 项目台账 · 深色主题 |
+| --- | --- | --- | --- |
+| ![登录](assets/screens/login.jpg) | ![经营总览](assets/screens/dashboard.jpg) | ![全部菜单](assets/screens/menu.jpg) | ![项目台账](assets/screens/projects.jpg) |
+
+## 1.0.9 更新
+
+- 手机端新增底部快捷导航、折叠筛选、卡片式台账及单列表单。
+- Android 支持应用内更新、未读和待办角标、前台大致位置授权。消息诊断仅向平台管理员开放。
+- 同一账号可同时使用一个浏览器会话和一个 App 会话。手机浏览器和电脑浏览器共用浏览器名额。
+- 台账删除前展示影响范围，确认后执行。
+
 ## 本地启动
 
 使用 Docker 和 Docker Compose，在独立目录和全新数据卷中运行。首次启动会初始化数据库，切勿连接现有业务库。
@@ -18,7 +39,7 @@
 
 - Node.js 22.12 或更高版本，PostgreSQL 17。使用 `npm ci` 安装锁定的依赖，执行 `npm test` 运行测试。数据库集成测试仅可配置独立测试库，未配置时自动跳过。
 - `public` 存放网页，`src` 存放后端、数据库结构及帮助文档，`scripts` 和 `deploy` 提供运维工具。
-- Android 构建需要 JDK、Android SDK 36 和 Build Tools 36.0.0。请先替换示例域名、包名和对应目录，配置自己的签名密钥及口令文件，按 `android/build.sh` 构建。将包名与签名证书 SHA-256 填入 `src/android-app.json` 后再使用安装包发布功能。
+- Android 构建需要 JDK、Android SDK 36 和 Build Tools 36.0.0。请先替换示例域名、包名和对应目录，配置自己的签名密钥及口令文件，运行 `ANDROID_VERSION_CODE=10 ANDROID_VERSION_NAME=1.0.9 bash android/build.sh` 构建。将包名与签名证书 SHA-256 填入 `src/android-app.json` 后再使用安装包发布功能。
 - 邮箱、外部通知、模型服务和存储需自行配置。请勿提交真实环境配置、密钥、个人资料、附件、日志或数据库备份。
 
 本仓库未附带业务库、生产配置、签名安装包或内部开发历史。第三方代码声明见 [tender-workflow.LICENSE](src/tender-workflow.LICENSE)。

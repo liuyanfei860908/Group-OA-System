@@ -1,11 +1,11 @@
-import { bindGroupNews } from './group-news.js?v=weather-switch';
+import { bindGroupNews } from './group-news.js?v=weather-108';
 import {bindSidebarOrder,refreshSidebarOrder} from './sidebar-order.js?v=sidebar-motion-1';
-import {bindSidebar} from './sidebar.js?v=sidebar-selection-2';
+import {bindSidebar} from './sidebar.js?v=phone-layout-1';
 import { tenderProjectsPage, bindTenderProjects } from './tender-projects.js?v=multi-branch';
 import { tenderLibraryPage, tenderProposalReviewPage, bindTenderLibrary, knowledgeGroups, knowledgeKind, knowledgePath } from './tender-library.js?v=bid-navigation';
 import { bindContractSearch } from './contract-search.js?v=20261209-upstream-no-supplier';
 import { avatarEditor, avatarMarkup, bindAvatarEditor } from './avatar.js?v=company-avatar-label';
-import { mountChat, unmountChat } from './chat.js?v=tender-storage';
+import { mountChat, unmountChat, syncAppBadge } from './chat.js?v=work-badge-1';
 import { branchAvatarSource, groupAvatarSource, organizationPage, organizationParents } from './organization.js?v=hide-organization-posts-tab';
 import { similarSuppliers } from './suppliers.js?v=business-export';
 import { api, choices, has, refreshOptions, session } from './client.js';
@@ -25,6 +25,12 @@ import { workflowPresets } from './workflow-presets.js';
 import { completedReviewsPage, pendingReviewsPage } from './review-inbox.js?v=personal-reviews';
 
 const app = document.querySelector('#app');
+if (androidApp) {
+  const sheet = document.createElement('link');
+  sheet.rel = 'stylesheet';
+  sheet.href = '/phone.css?v=1';
+  document.head.append(sheet);
+}
 const dialog = document.querySelector('#dialog');
 const toast = document.querySelector('#toast');
 let routeRequest = 0;
@@ -82,6 +88,8 @@ const logo = url => '<a class="brand" href="' + url + '" aria-label="' + platfor
   brandLockup + '<small>OA办公管理平台</small></a>';
 
 const tenderViews = () => Object.entries(tenderMenu).filter(([key]) => has({ dashboard:'tender.write',projects:'tender.project', ai:'tender.write', library:'tender.library' }[key]) || (key==='ai' && has('tender.project')));
+const canDiagnoseMessages = () => has('system.admin') && Number(navigator.userAgent.match(/MoumouAndroid\/(\d+)/)?.[1]) >= 8;
+const diagnosticsUrl = '/android/message-diagnostics';
 const workflowReviews = () => workflowReviewMenuItems(session.user);
 const proposalReviewName = '外部补件入库审核';
 const reviewKinds = () => [...ledgerReviewMenuItems(),
@@ -224,6 +232,7 @@ function shell(current, content, category) {
     btn('个人空间', 'data-action="personal-space"', '', 'folder') +
     (androidApp ? btn('扫码登录', 'data-action="scan-login-qr"', '', 'search') : '') +
     btn('切换主题', 'data-action="theme"', '', 'palette') + btn('修改密码', 'data-action="password"', '', 'lock') +
+    (canDiagnoseMessages() ? linkBtn('消息诊断', diagnosticsUrl, '', 'check') : '') +
     linkBtn('帮助', '/help/guide.html', '', 'file') +
     btn('退出登录', 'data-action="logout"', '', 'logout') + '</div></details></div></header>' +
     '<main class="content" id="main"><section class="password-expiry-reminder" aria-label="密码有效期提醒" hidden>' +
@@ -249,9 +258,57 @@ function updatePasswordReminder() {
   if (remaining > 0) passwordReminderTimer = setTimeout(updatePasswordReminder, remaining);
 }
 
+// Derive shortcuts from the permitted menu, including the first accessible child route.
+function syncPhoneTabs() {
+  const tabs = app.querySelector('.phone-tabs');
+  if (!tabs) return;
+  const shortcuts = {dashboard:'总览', 'workflow-inbox':'审批', reviews:'复核', approvals:'申请',
+    projects:'项目', tenders:'投标', contracts:'合同', settings:'设置'};
+  const links = [];
+  let selected = false;
+  for (const [key,label] of Object.entries(shortcuts)) {
+    const group = app.querySelector('#sidebar [data-nav-item="' + key + '"]');
+    const link = group?.querySelector('a[href]');
+    if (!link) continue;
+    const active = group.querySelector('.active,.current');
+    if (active) selected = true;
+    links.push('<a href="' + escape(link.getAttribute('href')) + '"' +
+      (active ? ' aria-current="location"' : '') + '>' + menuIcon(key) + label + '</a>');
+    if (links.length === 4) break;
+  }
+  tabs.innerHTML = links.join('') + '<button type="button" data-action="menu" aria-controls="sidebar" aria-expanded="' + Boolean(app.querySelector('.sidebar.open')) + '"' +
+    (selected ? '' : ' aria-current="location"') + '>' + icon('grid') + '全部</button>';
+}
+
+function setupPhone() {
+  const workspace = app.querySelector('.workspace');
+  const bar = app.querySelector('#sidebar');
+  workspace.dataset.route = location.hash;
+  workspace.insertAdjacentHTML('beforeend','<nav class="phone-tabs" aria-label="快捷导航"></nav>');
+  bar.insertAdjacentHTML('afterend','<button class="phone-shade" type="button" aria-label="关闭菜单" data-action="menu"></button>');
+  bar.insertAdjacentHTML('afterbegin',btn('关闭','data-action="menu"','phone-close','close'));
+  bar.onkeydown = event => {
+    if (event.key === 'Escape' && bar.classList.contains('open')) bar.querySelector('.phone-close').click();
+  };
+  const title = workspace.querySelector('.title-row h1');
+  if (title && title.textContent === workspace.querySelector('.crumb strong').textContent)
+    title.parentElement.classList.add('phone-repeat');
+  for (const form of workspace.querySelectorAll('form.filters[data-filter], form.filters[data-workflow-filter]')) {
+    const count = [...form.elements].filter(el => el.name && el.type !== 'hidden' && el.value).length;
+    const box = document.createElement('details');
+    box.className = 'phone-filter';
+    box.innerHTML = '<summary>' + icon('filter') + '筛选' + (count ? ' · ' + count : '') +
+      '<span>' + (form.querySelector('input[type="search"]') ? '搜索与条件' : '范围与日期') + '</span>' + icon('down') + '</summary>';
+    form.before(box);
+    box.append(form);
+  }
+  syncPhoneTabs();
+}
+
 function renderShell(page, content, category) {
   stopBrowserQr?.();
   const previous = sidebarView?.destroy();
+  const lastRoute = app.querySelector('.workspace')?.dataset.route;
   const sidebarScroll = app.querySelector('#sidebar')?.scrollTop ?? 0;
   app.innerHTML = shell(page, content, category);
   const settingsSubmenu = app.querySelector('#settings-submenu');
@@ -268,6 +325,10 @@ function renderShell(page, content, category) {
     else if (item.bottom > viewport.bottom) sidebar.scrollTop += item.bottom - viewport.bottom;
   }
   sidebarView.sync();
+  if (androidApp) {
+    setupPhone();
+    if (lastRoute !== location.hash) window.scrollTo(0,0);
+  }
   updatePasswordReminder();
   syncWorkNotifications();
   watchWorkflowChanges();
@@ -280,6 +341,7 @@ function syncWorkNotifications() {
   const canChat = Object.values(session.user.chatAccess ?? {}).some(level => level === 'read' || level === 'write');
   if (!canChat && !approvalMenuItems().length && !reviewMenuItems().length && !applicationMenuItems().length) {
     unmountChat();
+    syncAppBadge(null);
     slot?.remove();
     return;
   }
@@ -294,6 +356,17 @@ function syncWorkNotifications() {
     ...reviewKinds().map(([id,label]) => [id,label,routeUrl('reviews',{category:id})]),
     ['workflow-messages','流程消息','#workflow-messages'],
   ]);
+  const menu = slot.querySelector('#notification-menu');
+  if (androidApp && menu) {
+    const quiet = slot.querySelector('.notification-quiet');
+    if (quiet && !menu.contains(quiet)) menu.append(quiet);
+  }
+  if (!canDiagnoseMessages()) {
+    menu?.querySelector('[data-diagnostics]')?.remove();
+  } else if (menu && !menu.querySelector('[data-diagnostics]')) {
+    menu.insertAdjacentHTML('afterbegin', '<a class="notification-row" data-diagnostics href="' + diagnosticsUrl +
+      '"><span>消息诊断</span><span>检测通知和角标 ›</span></a>');
+  }
 }
 
 function bindLoginMode(shell) {
@@ -317,7 +390,22 @@ function bindLoginMode(shell) {
   });
 }
 
-function login(showError = '') {
+document.addEventListener('session-replaced', () => {
+  ++routeRequest;
+  stopChart?.();
+  stopChart = undefined;
+  closeLedgerPrompt?.();
+  document.querySelectorAll('dialog[open]').forEach(item => item.close());
+  session.user = null;
+  session.options = { branches: [], sectors: [], roles: [] };
+  expandedMenus.clear();
+  history.replaceState(null, '', location.pathname);
+  login();
+});
+
+let passwordSessionTimer;
+function login(showError = session.exitReason || '') {
+  clearInterval(passwordSessionTimer);
   clearTimeout(passwordReminderTimer);
   stopBrowserQr?.();
   workflowEvents?.close();
@@ -325,6 +413,9 @@ function login(showError = '') {
   unmountChat();
   delete document.documentElement.dataset.theme;
   const change = Boolean(session.user?.mustChangePassword);
+  if (change) passwordSessionTimer = setInterval(() => {
+    if (!document.hidden) void api('/me').catch(() => {});
+  }, 10000);
   const qrAvailable = !change && !androidApp;
   const androidDownload = qrAvailable ?
     '<a class="android-login-download" href="/android">' +
@@ -352,13 +443,17 @@ function login(showError = '') {
     '<footer class="login-footer"><span class="login-software-version" hidden></span>' +
     '</footer></div>';
   bindLoginMode(app.firstElementChild);
-  if (!change) app.querySelector('#login-form [name=username]').focus({ preventScroll: true });
+  syncAppBadge(null);
+  if (!change && !androidApp && matchMedia('(min-width: 761px) and (pointer: fine) and (hover: hover)').matches) {
+    app.querySelector('#login-form [name=username]').focus({ preventScroll: true });
+  }
   const versionLabel = app.querySelector('.login-software-version');
   void api('/software-version').then(release => {
     versionLabel.textContent = softwareVersionLabel(release);
     versionLabel.hidden = false;
   }).catch(() => {});
   if (qrAvailable) stopBrowserQr = bindBrowserQr(app, async user => {
+    session.exitReason = null;
     session.user = user;
     await refreshOptions();
     await render();
@@ -394,6 +489,7 @@ function syncWorkflowNavigation() {
   const { page, category } = navigation.dataset;
   navigation.innerHTML = workbenchNavigation(page, category);
   refreshSidebarOrder(navigation.closest("#sidebar"));
+  if (androidApp) syncPhoneTabs();
   app.querySelector('#sidebar .brand').href = '#' + landing();
   syncWorkNotifications();
 }
@@ -413,6 +509,10 @@ function watchWorkflowChanges() {
     void syncWorkflowCatalog();
     void refreshWorkflowMenus();
   });
+  workflowEvents.addEventListener('session-replaced', () => void refreshWorkflowAccess());
+  workflowEvents.addEventListener('error', () => {
+    if (workflowEvents?.readyState === EventSource.CLOSED) void refreshWorkflowAccess();
+  });
   workflowEvents.addEventListener('catalog-change', syncWorkflowCatalog);
   workflowEvents.addEventListener('ledger-deleted', () => {
     const { page } = route();
@@ -428,6 +528,7 @@ function watchWorkflowChanges() {
 }
 
 async function render({ checkWorkflowAccess = false } = {}) {
+  closeLedgerPrompt?.();
   const sequence = ++routeRequest;
   if (checkWorkflowAccess) await refreshWorkflowAccess();
   if (sequence !== routeRequest) return;
@@ -1644,27 +1745,100 @@ function deleteSetting(kind, id, name) {
   });
 }
 
-async function deleteLedger(kind, id, direction) {
+let closeLedgerPrompt;
+
+async function deleteLedger(kind, id, target) {
   const path = '/ledger/' + kind + '/' + Number(id);
-  const impact = await api(path + '/delete-preview');
-  const title = '删除' + kinds[kind].single;
+  const pop = document.createElement('div');
+  pop.className = 'ledger-confirm';
+  pop.setAttribute('role', 'dialog');
+  pop.setAttribute('aria-labelledby', 'ledger-confirm-title');
+  pop.innerHTML = '<strong id="ledger-confirm-title">确认删除' + escape(kinds[kind].single) + '？</strong>' +
+    '<div role="status">正在核对删除范围…</div><footer>' +
+    btn('取消', '', 'small') + btn('确认删除', 'disabled', 'small danger') + '</footer>';
+  const preview = pop.querySelector('[role="status"]');
+  const [cancelButton, confirm] = pop.querySelectorAll('button');
+  const events = new AbortController();
+  const { signal } = events;
+  function close() {
+    events.abort();
+    pop.remove();
+    closeLedgerPrompt = undefined;
+  }
+  function cancelPrompt() {
+    close();
+    target.focus({preventScroll:true});
+  }
+  closeLedgerPrompt?.();
+  closeLedgerPrompt = close;
+  document.body.append(pop);
+  cancelButton.onclick = cancelPrompt;
+  document.addEventListener('click', event => {
+    if (!pop.contains(event.target)) close();
+  }, {capture:true, signal});
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      cancelPrompt();
+    }
+  }, {signal});
+  window.addEventListener('resize', close, {signal});
+  document.addEventListener('scroll', event => {
+    if (!pop.contains(event.target)) close();
+  }, {capture:true, signal});
+  function position() {
+    const rect = target.getBoundingClientRect();
+    const center = rect.left + rect.width / 2;
+    const left = Math.max(10, Math.min(center - pop.offsetWidth / 2, innerWidth - pop.offsetWidth - 10));
+    const above = rect.top > innerHeight - rect.bottom;
+    pop.classList.toggle('above', above);
+    pop.style.left = left + 'px';
+    pop.style.setProperty('--tip', Math.max(14, Math.min(center - left, pop.offsetWidth - 14)) + 'px');
+    pop.style.maxHeight = Math.max(0, (above ? rect.top : innerHeight - rect.bottom) - 20) + 'px';
+    pop.style.top = (above ? rect.top - pop.offsetHeight - 10 : rect.bottom + 10) + 'px';
+  }
+  position();
+  cancelButton.focus({preventScroll:true});
+  let impact;
+  try {
+    impact = await api(path + '/delete-preview');
+    if (!impact.token) throw new Error('无法核对删除范围，请关闭后重试。');
+  } catch (error) {
+    if (signal.aborted) return;
+    if (error.status === 401) { close(); throw error; }
+    preview.innerHTML = errorBlock(error.message);
+    position();
+    return;
+  }
+  if (signal.aborted) return;
   const paymentInfo = kind === 'payments' ? '<p>合同 ' + escape(impact.contract) + ' · ' + escape(impact.amount) + ' 元</p><p>' +
     (impact.originalId ? '仅删除本条冲销记录，原流水保留。' : '关联冲销记录一并删除。') +
     '项目、合同及发票保留。</p>' : '';
-  const form = showModal(title, '<p>确认删除「' + escape([impact.number,impact.name].filter(Boolean).join(' · ')) +
-    '」？</p>' + paymentInfo + '<div class="notice">本次删除包含 ' + impact.counts.map(item=>escape(item.label)+' '+item.count+' 条').join('、') +
+  preview.innerHTML = '<p>「' + escape([impact.number,impact.name].filter(Boolean).join(' · ')) +
+    '」</p>' + paymentInfo + '<div class="notice">本次删除包含 ' + impact.counts.map(item=>escape(item.label)+' '+item.count+' 条').join('、') +
     '。</div>' + (impact.detached ? '<p>另有 ' + impact.detached + ' 份对下合同将解除关联，合同及其下属记录保留。</p>' : '') +
     '<p>删除范围内已复核 ' + impact.approved + ' 条，待复核 ' + impact.pending +
-    ' 条。删除后将同步更新统计、移除对应待办，历史和审计记录保留。</p>', cancel() +
-    '<button type="submit" class="btn danger">确认删除</button>');
-  form.onsubmit = event => submitForm(form, event, async () => {
-    await api(path, { method:'DELETE', data:{token:impact.token} });
-    closeDialog();
+    ' 条。删除后将同步更新统计、移除对应待办，历史和审计记录保留。</p>';
+  position();
+  confirm.disabled = false;
+  confirm.onclick = async () => {
+    if (signal.aborted || confirm.disabled || !target.isConnected) return;
+    confirm.disabled = cancelButton.disabled = true;
+    confirm.textContent = '删除中…';
+    try {
+      await api(path, { method:'DELETE', data:{token:impact.token} });
+    } catch (error) {
+      if (!signal.aborted) close();
+      if (error.status === 401) { session.user = null; login(); }
+      flash(error.message);
+      return;
+    }
+    if (!signal.aborted) close();
     flash('已删除，台账和待办已更新');
     const current = route();
-    if (current.page === kind && current.id === String(id)) navigate(ledgerMenuRoute(kind,direction).slice(1));
+    if (current.page === kind && current.id === String(id)) navigate(ledgerMenuRoute(kind,target.dataset.direction).slice(1));
     else await render();
-  });
+  };
 }
 
 async function previewAttachment({ id, name, extension }) {
@@ -1778,6 +1952,7 @@ async function passwordSave(values) {
   if (newPassword !== repeat) throw new Error('两次输入的新密码不一致');
   await api('/password', { method: 'POST', data: { currentPassword, newPassword } });
   session.user = await api('/me');
+  clearInterval(passwordSessionTimer);
   closeDialog();
   flash('密码已更新');
   await refreshOptions();
@@ -1865,6 +2040,7 @@ app.addEventListener('submit', event => {
   } else if (form.id === 'login-form') {
     void submitForm(form, event, async values => {
       session.user = await api('/login', { method: 'POST', data: Object.fromEntries(values) });
+      session.exitReason = null;
       if (!session.user.mustChangePassword) await refreshOptions();
       await render();
     });
@@ -1937,7 +2113,8 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action]');
   if (!target) {
     const menu = app.querySelector('.sidebar.open');
-    if (menu && !event.target.closest('.sidebar')) menu.classList.remove('open');
+    if (menu && androidApp && event.target.closest('#sidebar a[href]')) menu.querySelector('.phone-close').click();
+    else if (menu && !androidApp && !event.target.closest('.sidebar')) menu.classList.remove('open');
     return;
   }
   const { action, kind, id, decision } = target.dataset;
@@ -1952,7 +2129,15 @@ document.addEventListener('click', async event => {
       return;
     }
     if (action === 'close') return closeDialog();
-    if (action === 'menu') return app.querySelector('.sidebar')?.classList.toggle('open');
+    if (action === 'menu') {
+      const open = app.querySelector('.sidebar')?.classList.toggle('open');
+      if (androidApp) {
+        app.querySelector('.workspace').inert = open;
+        app.querySelector('.phone-tabs button').setAttribute('aria-expanded',String(open));
+        app.querySelector(open ? '.phone-close' : '.phone-tabs button').focus({preventScroll:true});
+      }
+      return;
+    }
     if (action === 'toggle-ledger-menu') return sidebarView.toggle(target);
     if (action === 'edit' && ['contracts', 'changes'].includes(kind) && !id) return await createContract(target.dataset);
     if (action === 'edit') return await editLedger(kind, target.dataset);
@@ -1985,7 +2170,7 @@ document.addEventListener('click', async event => {
     if (action === 'edit-organization') return await editGroupOrganization();
 
     if (action === 'delete-setting') return deleteSetting(kind, id, target.dataset.name);
-    if (action === 'delete-ledger') return await deleteLedger(kind, id, target.dataset.direction);
+    if (action === 'delete-ledger') return await deleteLedger(kind, id, target);
     if (action === 'preview-attachment') return await previewAttachment(target.dataset);
     if (action === 'attach') return attachment(kind, id, target.dataset.contractFile);
     if (action === 'review') return await review(kind, id, decision, target.dataset.paymentType === 'required');
@@ -2027,6 +2212,30 @@ document.addEventListener('click', async event => {
   }
 });
 
+// Legacy clients through 1.0.4 did not report a build number.
+if (androidApp) {
+  const installed = Number(navigator.userAgent.match(/MoumouAndroid\/(\d+)/)?.[1] || 5);
+  let checking = false, prompted = installed;
+  async function checkUpdate() {
+    if (checking || document.hidden || dialog.open) return;
+    checking = true;
+    try {
+      const { release } = await api('/android-release', { cache: 'no-store' });
+      if (!release || release.versionCode <= prompted || document.hidden || dialog.open) return;
+      const legacy = installed <= 5;
+      const form = showModal('某某OA 有新版本 ' + release.versionName,
+        '<p class="prewrap">' + escape(release.notes) + '</p><p class="secondary">' +
+        (legacy ? '下载后请从手机的下载目录打开安装包，确认升级。' : '下载并校验后，请按系统提示确认安装。') + '</p>',
+        btn('稍后再说', 'data-action="close"') + '<a class="btn primary" href="/android/download">立即更新</a>');
+      prompted = release.versionCode;
+      form.querySelector('a').onclick = closeDialog;
+    } catch { /* Update checks must not interrupt normal use. */ }
+    finally { checking = false; }
+  }
+  document.addEventListener('visibilitychange', checkUpdate);
+  void checkUpdate();
+}
+
 window.addEventListener('hashchange', () => void render({ checkWorkflowAccess: true }));
 window.addEventListener('focus', () => void refreshWorkflowMenus());
 document.addEventListener('visibilitychange', () => {
@@ -2040,5 +2249,5 @@ try {
   if (!session.user.mustChangePassword) await refreshOptions();
   await render();
 } catch (error) {
-  login(error.status === 401 ? '' : error.message);
+  login(error.status === 401 ? session.exitReason : error.message);
 }

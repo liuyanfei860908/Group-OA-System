@@ -79,7 +79,7 @@ function attachmentData(file,kind) {
   return {kind,name:name || '附件',mime:'application/octet-stream'};
 }
 
-export function mountChat(app, { pool, transaction }) {
+export function mountChat(app, { pool, transaction, workNotices }) {
   mountChatCalls(app, { pool, transaction, resolveGroup });
   mountChatRooms(app, { pool, transaction, resolveGroup });
 
@@ -89,11 +89,16 @@ export function mountChat(app, { pool, transaction }) {
     await pool.query('UPDATE users SET chat_send_key=$2 WHERE id=$1',[req.user.id,chatSendKey]);
     res.json({chatSendKey});
   });
-  app.get('/api/chat/groups', async (req, res) => {
+  app.get(['/api/chat/groups', '/api/chat/unread'], async (req, res) => {
+    // Android 1.0.5 reads the combined launcher count from this existing endpoint.
+    const countOnly = req.path === '/api/chat/unread';
+    const pending = countOnly
+      ? (await workNotices(pool, req.user)).reduce((sum, item) => sum + item.count, 0)
+      : 0;
     const { id, chatAccess = {} } = req.user;
     const access = [chatAccess.group, chatAccess.branch].map(canRead);
-    if (!access.some(Boolean)) return res.json({ groups: [], unread: 0, latestUnreadId: null });
-    await pool.query(`UPDATE sessions SET chat_seen_at=now() WHERE token_hash=$1 AND expires_at>now()
+    if (!access.some(Boolean)) return res.json(countOnly ? { unread: pending } : { groups: [], unread: 0, latestUnreadId: null });
+    if (!countOnly) await pool.query(`UPDATE sessions SET chat_seen_at=now() WHERE token_hash=$1 AND expires_at>now()
       AND (chat_seen_at IS NULL OR chat_seen_at<now()-interval '30 seconds')`,[req.sessionHash]);
 
     const groupsPromise = pool.query(`WITH accessible_groups AS (
@@ -127,6 +132,7 @@ export function mountChat(app, { pool, transaction }) {
       return contact;
     });
     const unread = [...groups,...contacts].reduce((total, group) => total+group.unread,0);
+    if (countOnly) return res.json({ unread: unread + pending });
     res.json({groups, ...(contacts.length ? {contacts} : {}), unread, latestUnreadId:latest ? String(latest) : null});
   });
 
