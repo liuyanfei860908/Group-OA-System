@@ -1,3 +1,4 @@
+import { registerDesktopRelease } from './desktop-releases.js';
 import { hostDirectoryBytes } from './host-storage.js';
 import { join } from 'node:path';
 import { readFile, statfs, readdir, lstat } from 'node:fs/promises';
@@ -10,7 +11,11 @@ const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
 }).formatToParts(releaseDate).map(({ type, value }) => [type, value]));
 const { year, month, day, hour, minute, second } = dateParts;
-const softwareVersion = `V${year}${month}${day}.${hour}${minute}${second}`;
+let softwareVersion = `V${year}${month}${day}.${hour}${minute}${second}`;
+
+export async function initializeDesktopRelease(pool) {
+  softwareVersion = await registerDesktopRelease(pool);
+}
 
 async function testSoftwareMode(db, lock = '') {
   const { rows: [settings] } = await db.query(`SELECT test_software_mode FROM system_settings WHERE id = 1 ${lock}`);
@@ -24,11 +29,12 @@ export function mountSoftwareVersion(app, pool) {
 }
 
 const settingsMenuPages = ['settings', 'themes', 'storage', 'dictionaries', 'branches', 'workflow-settings',
-  'audit', 'backup', 'tender-models'];
+  'audit', 'backup', 'agent-cli'];
 
 export async function readSettingsMenuOrder(db) {
   const { rows: [settings] } = await db.query(`SELECT settings_menu_order FROM system_settings WHERE id=1`);
-  const saved = settings.settings_menu_order.filter(page => settingsMenuPages.includes(page));
+  const saved = settings.settings_menu_order.map(page => page === 'tender-models' ? 'agent-cli' : page)
+    .filter(page => settingsMenuPages.includes(page));
   return [...new Set([...saved, ...settingsMenuPages])];
 }
 
@@ -200,6 +206,12 @@ function dictionaryFields(input, previous) {
 }
 
 export function mountSettings(app, { pool, transaction, audit, checkHostDirectory, listHostDirectories, attachmentDir }) {
+  app.get('/api/admin/desktop-releases', async (_req,res) => {
+    const {rows:items} = await pool.query(`SELECT version,published_at AS "publishedAt",notes,backfilled,
+      version=$1 AS current FROM desktop_releases ORDER BY (version=$1) DESC,published_at DESC`,[softwareVersion]);
+    res.json({items});
+  });
+
   app.put('/api/admin/software-version', async (req, res) => {
     const { testMode } = req.body ?? {};
     if (typeof testMode !== 'boolean') throw new HttpError(400, '请选择测试版软件开关状态。');

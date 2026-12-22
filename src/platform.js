@@ -1,6 +1,8 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
+import { isDeepStrictEqual } from 'node:util';
+import { mountAgentAccess, mountAgentAdmin } from './agent-access.js';
 import { mountGroupNews } from './group-news.js';
 import { mountAndroidPublishing } from './android-release.js';
 import { decodeAvatar, sendAvatar } from './avatar.js';
@@ -107,7 +109,7 @@ export async function transaction(pool, run) {
 }
 
 export async function initializeDatabase(pool) {
-  const files = ['schema-platform.sql', 'schema-ledger.sql', 'schema-excel.sql', 'schema-chat.sql', 'schema-tenders.sql', 'schema-tender-projects.sql', 'schema-tender-workspace.sql', 'schema-tender-library.sql', 'schema-tender-finalize.sql', 'schema-personal-space.sql', 'schema-workflows.sql', 'schema-organization.sql'];
+  const files = ['schema-platform.sql', 'schema-ledger.sql', 'schema-excel.sql', 'schema-chat.sql', 'schema-tenders.sql', 'schema-tender-projects.sql', 'schema-tender-workspace.sql', 'schema-tender-library.sql', 'schema-tender-finalize.sql', 'schema-bids.sql', 'schema-personal-space.sql', 'schema-workflows.sql', 'schema-organization.sql'];
   return transaction(pool, async (db) => {
     await db.query('SELECT pg_advisory_xact_lock(68104001)');
     for (const file of files) await db.query(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -219,13 +221,37 @@ export function permit(user, permission) {
 export async function audit(db, user, action, entity, entityId, details = {}, branchId = null) {
   await db.query(`INSERT INTO audit_events (actor_id, actor_name, action, entity, entity_id, branch_id, details)
     VALUES ($1, $2, $3, $4, $5, $6, $7)`, [user?.id ?? null, user?.name ?? null, action, entity,
-    entityId == null ? null : String(entityId), branchId ?? user?.branchId ?? null, details]);
+    entityId == null ? null : String(entityId), branchId ?? user?.branchId ?? null,
+    user?.agentTokenId ? { ...details, agentTokenId:user.agentTokenId } : details]);
 }
 
 async function activeAdminCount(db) {
   const result = await db.query(`SELECT count(*)::int AS count FROM users u
     JOIN user_roles r ON r.user_id = u.id AND r.role = 'admin' WHERE u.active AND u.branch_id IS NULL`);
   return result.rows[0].count;
+}
+
+// Operator console only. No HTTP route or automatic reset on startup.
+export async function recoverExpiredAdmin(pool, username, current, replacement, ticket) {
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(ticket ?? '') || !canVerifyPassword(current) || replacement === current)
+    throw new Error('请核对工单和新旧密码');
+  validatePassword(replacement);
+  return transaction(pool, async db => {
+    await db.query('SELECT pg_advisory_xact_lock(68104002)');
+    const {rows} = await db.query(`SELECT u.id,u.username,u.password_hash,${passwordExpiry} <= now() AS expired
+      FROM users u JOIN user_roles r ON r.user_id=u.id AND r.role='admin'
+      WHERE u.active AND u.deleted_at IS NULL AND u.branch_id IS NULL ORDER BY u.id FOR UPDATE OF u`);
+    const account = rows.find(row => row.username === username);
+    if (!account || rows.some(row => !row.expired) || !await verifyPassword(current,account.password_hash)) {
+      await audit(db,null,'admin.recovery.denied','users',account?.id,{ticket});
+      return false;
+    }
+    await db.query(`UPDATE users SET password_hash=$2,password_changed_at=now(),must_change_password=false WHERE id=$1`,
+      [account.id,await hashPassword(replacement)]);
+    await db.query('DELETE FROM sessions WHERE user_id=$1',[account.id]);
+    await audit(db,null,'admin.recovery','users',account.id,{ticket});
+    return true;
+  });
 }
 
 export async function bootstrapAdmin(pool, { username, password }) {
@@ -309,6 +335,7 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
     for (const row of session.replaced) app.emit('session-replaced', row.token_hash);
     return res.cookie(sessionCookie, session.token, { ...cookieOptions, maxAge: sessionDuration }).json(session.user);
   };
+  mountAgentAccess(app, { pool, userColumns, passwordExpiry, sessionUser, digest, audit });
   const approveQr = mountQrLogin(app, {
     pool, transaction, cookieOptions, incrementAttempts, sendSession,
     async redeemSession(db, req, approvedSession) {
@@ -340,9 +367,11 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
     const sourceKey = digest(`ip:${source}`);
     const accountKey = digest(`account:${source}:${username}`);
     await pool.query('DELETE FROM login_throttles WHERE expires_at <= now()');
-    const sourceAttempts = await incrementAttempts(pool, sourceKey);
-    const accountAttempts = sourceAttempts <= 60 ? await incrementAttempts(pool, accountKey) : 0;
-    if (sourceAttempts > 60 || accountAttempts > 8) {
+    // Cap total traffic separately. Successful sign-ins never consume the shared failure allowance.
+    const traffic = await incrementAttempts(pool, digest('traffic:'+source));
+    const failures = await pool.query('SELECT attempts FROM login_throttles WHERE key=$1 AND expires_at>now()', [sourceKey]);
+    const blocked = traffic > 600 || failures.rows[0]?.attempts >= 60;
+    if (blocked || await incrementAttempts(pool, accountKey) > 8) {
       await audit(pool, null, 'login.blocked', 'users', null, { username, source });
       res.set('Retry-After', String(loginWindow));
       throw new HttpError(429, '登录尝试过多，请稍后再试。');
@@ -356,6 +385,7 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
     }
     const valid = canVerifyPassword(password) && await verifyPassword(password, row?.password_hash ?? dummyHash);
     if (!valid || !row?.active || row.allowedBranchIds?.length === 0) {
+      await incrementAttempts(pool, sourceKey);
       await audit(pool, row, 'login.failure', 'users', row?.id, { username, source });
       throw new HttpError(401, '用户名或密码错误，或账号已停用。');
     }
@@ -372,6 +402,7 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
     });
     if (!session || session.passwordExpired) {
       const reason = session?.passwordExpired ? 'password_expired' : 'account_changed';
+      await incrementAttempts(pool, sourceKey);
       await audit(pool, row, 'login.failure', 'users', row.id, { username, source, reason });
       throw new HttpError(401, session?.passwordExpired ? expiredPasswordMessage : '账号状态已变更，请重新登录。');
     }
@@ -446,8 +477,12 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
   });
 
   app.get('/api/options', async (req, res) => {
-    const canWriteContracts = !req.user.mustChangePassword && req.user.permissions.includes('contract.write');
-    const canManageSettings = !req.user.mustChangePassword && req.user.permissions.includes('system.admin');
+    if (req.user.mustChangePassword) {
+      const [theme, organization] = await Promise.all([readUserTheme(pool, req.user.id),groupOrganization(pool)]);
+      return res.json({theme, organization:{name:organization.name}});
+    }
+    const canWriteContracts = req.user.permissions.includes('contract.write');
+    const canManageSettings = req.user.permissions.includes('system.admin');
     const scope = branchIds(req.user);
     const [result, dictionaries, theme, organization, workflows, settingsMenuOrder, sidebar] = await Promise.all([
       pool.query(`SELECT id, code, name, active FROM branches
@@ -483,6 +518,7 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
     SELECT p.sector_id AS id, min(p.sector) AS label, false AS active FROM projects p
     WHERE p.deleted_at IS NULL AND p.sector_id IS NOT NULL AND NOT EXISTS (SELECT FROM data_dictionaries d WHERE d.id = p.sector_id)
     GROUP BY p.sector_id`;
+  mountAgentAdmin(app, { pool, transaction, identity, text, digest, audit, passwordExpiry, userColumns, sessionUser });
   mountGroupNews(app, {pool, permit, audit, transaction, text, identity});
   mountSettings(app, { pool, transaction, audit, checkHostDirectory, listHostDirectories, attachmentDir });
   mountAndroidPublishing(app, { pool, transaction, audit, attachmentDir });
@@ -627,6 +663,9 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
       throw new HttpError(400, '请选择有效角色。');
     }
     const roles = [...new Set(body.roles)].sort();
+    if (roles.includes('admin') && roles.length > 1) {
+      throw new HttpError(400, '平台管理员已包含全部岗位权限，不能与其他岗位角色同时选择。');
+    }
     if (roles.includes('group_viewer') && roles.includes('branch_viewer')) {
       throw new HttpError(400, '集团查看员与分公司查看员只能选择一个。');
     }
@@ -713,6 +752,10 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
       }
       const chatAccess = requestedChat === undefined ? previous?.chatAccess ?? {} :
         Object.fromEntries(chatScopes.map(scope => [scope, requestedChat[scope]]));
+      if (id && req.user.agentScopes && !req.user.agentScopes.includes('accounts.permissions') &&
+        !isDeepStrictEqual([roles,scope,sectorIds,projectIds,chatAccess,workflowAccess],
+          [previous.roles,previous.branchIds,previous.sectorIds,previous.projectIds,previous.chatAccess,previous.workflowAccess]))
+        throw new HttpError(403,'未授予调整账号权限与范围的权限。');
       const passwordNeverExpires = body.passwordNeverExpires ?? previous?.passwordNeverExpires ?? false;
       const values = [username, name, branchId, active, passwordHash, sectorIds, chatAccess, avatar ?? null,
         organizationBranchId, passwordNeverExpires, multipleBranches, projectIds];
@@ -830,7 +873,7 @@ export function mountPlatform(app, { pool, workNotices, secureCookies = false, c
         WHEN source='organization' OR split_part(action,'.',1) IN ('branch','organization') THEN 'organization'
         WHEN action='export' OR split_part(action,'.',1) IN ('excel','import')
           OR action IN ('tender.export','tender.archive-export','workflow.export') THEN 'data'
-        WHEN split_part(action,'.',1) IN ('login','session','password','user','profile','admin') THEN 'account'
+        WHEN split_part(action,'.',1) IN ('login','session','password','user','profile','admin','agent') THEN 'account'
         WHEN action IN ('submit','approve','return','withdraw') OR split_part(action,'.',1) IN ('workflow','workflow-template') THEN 'workflow'
         WHEN split_part(action,'.',1) IN ('settings','dictionary','backup','audit','news','android-release','tender-model') THEN 'settings'
         WHEN entity IN ('projects','contracts','changes','invoices','payments','suppliers','supplier_catalog')

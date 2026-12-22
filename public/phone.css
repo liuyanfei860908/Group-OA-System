@@ -30,11 +30,11 @@ body { -webkit-tap-highlight-color:transparent; }
 .phone-tabs [aria-current] { color:var(--primary); font-weight:700; }
 .phone-tabs [aria-current] .icon { background:var(--accent-tint); border-radius:16px; box-sizing:content-box; padding:3px 14px; margin:-3px 0; }
 #app .nav-resizer,#app .nav-collapse,.phone-shade { display:none; }
-#app .sidebar { display:none; position:fixed; inset:0 auto 0 0; width:min(85vw,340px); height:100dvh; z-index:12; box-shadow:none; overscroll-behavior:contain; padding:16px 12px 32px; }
+#app .sidebar { display:none; position:fixed; inset:0 auto 0 0; width:clamp(220px,64vw,248px); height:100dvh; z-index:12; box-shadow:none; overscroll-behavior:contain; padding:16px 12px 32px; }
 #app .sidebar.open { display:flex; }
 .sidebar.open + .phone-shade { display:block; position:fixed; z-index:11; inset:0; background:#09193270; border:none; }
-.sidebar .phone-close { align-self:flex-end; min-height:40px; color:inherit; background:none; border:none; }
-.sidebar .brand { margin-top:-36px; max-width:65%; }
+.sidebar .phone-close { align-self:flex-end; padding-inline:6px; min-height:40px; color:inherit; background:none; border:none; }
+.sidebar .brand { margin-top:-36px; max-width:65%; padding-right:0; }
 #app .sidebar .brand-lockup { max-width:100%; }
 @media(max-height:500px) {
   :root { --dock:50px; }
@@ -90,18 +90,6 @@ body:has(.sidebar.open) { overflow:hidden; }
 #app .ins-axes b { grid-column:1/-1; }
 
 @media(max-width:700px) {
-  #app .login-shell { padding:clamp(82px,16svh,160px) 22px 64px; gap:26px; min-height:100dvh;
-    background:radial-gradient(ellipse at 96% 0%,#508ed92b,transparent 60%),linear-gradient(160deg,var(--soft),var(--white)); }
-  #app .login-intro h1 span:first-child { display:none; }
-  #app .login-form { box-shadow:0 12px 34px #122e5012; }
-  #app .login-form .btn.primary { background:linear-gradient(110deg,#164896,#2567c4); color:white; border:0; }
-  #app .login-form .field input { border-radius:12px; padding-block:12px; }
-  #app .login-art { gap:8px; }
-  #app .login-art .brand { top:25px; width:132px; }
-  #app .login-intro h1 { font-size:26px; }
-  #app .login-motto { display:none; }
-  #app .login-form { border-radius:22px; padding:22px 18px; gap:16px; }
-  .login-form .btn.primary { min-height:48px; border-radius:14px; }
   #app .overview .hero { display:flex; flex-direction:column; align-items:stretch; }
   #app .overview .hero-content { width:100%; max-width:none; }
   #app .overview .hero-content:has(+ .group-news :is(.news-location,.local-weather)) time { display:none; }
@@ -149,3 +137,4 @@ body:has(.sidebar.open) { overflow:hidden; }
   .sidebar.open { animation:phone-enter .18s ease-out; }
   @keyframes phone-enter { from { transform:translateX(-100%); } }
 }
+

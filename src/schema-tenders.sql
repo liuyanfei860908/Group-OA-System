@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS tender_models (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+ALTER TABLE tender_models ADD COLUMN IF NOT EXISTS platform text;
+
 CREATE TABLE IF NOT EXISTS tender_drafts (
   id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   owner_id integer NOT NULL REFERENCES users(id),

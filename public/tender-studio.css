@@ -1,4 +1,5 @@
-.bid-top,.bid-side {padding:14px 16px}
+#tender-editor {container-type:inline-size}
+.bid-top {padding:14px 16px}
 .bid-top nav,.bid-line,.bid-foot,.bid-stats {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .bid-line {padding:6px 0;overflow-wrap:anywhere}
 .bid-line>:first-child {flex:1}
@@ -7,21 +8,70 @@
 .bid-top nav button[aria-current=step] {color:var(--primary);background:var(--accent-tint);border-color:var(--line)}
 .bid-top [data-feedback]:not(:empty) {margin-top:10px;color:var(--primary);white-space:pre-wrap}
 .bid-top [data-save],.bid-top span,.bid-side p,.bid-stats small {color:var(--muted);font-size:13px}
-.bid-grid {display:grid;grid-template-columns:minmax(0,1fr) clamp(215px,21%,320px);align-items:start;gap:14px}
-.bid-grid:has(.bid-side:not([open])) {grid-template-columns:minmax(0,1fr) 116px}
+.bid-grid {display:grid;grid-template-columns:minmax(0,1fr) clamp(324px,35%,540px);align-items:start;gap:14px}
+.bid-grid.bid-wide {grid-template-columns:minmax(0,1fr) 46%}
+.bid-grid:has(.bid-side:not([open])) {grid-template-columns:minmax(0,1fr) 132px}
 .bid-main {min-width:0}
 .bid-main [hidden],.bid-main section:not([hidden])+.bid-empty {display:none!important}
-.bid-side {position:sticky;top:12px;max-height:80vh;overflow:auto;overflow-wrap:anywhere}
+.bid-grid .bid-side {padding:0;position:sticky;top:12px;min-width:0;overflow-wrap:anywhere}
 .bid-grid summary {cursor:pointer;font-weight:600;padding:7px 0}
+.bid-side>summary {padding:15px 16px;font-size:16px;color:var(--primary-dark)}
+.bid-side[open]>summary {padding-right:108px;background:var(--accent-tint);border-radius:var(--corner) var(--corner) 0 0}
+.bid-side .bid-width {position:absolute;right:12px;top:11px}
+.bid-assistant {max-height:calc(82vh - 56px);overflow:auto;scrollbar-width:thin}
+.bid-side [data-job],.bid-side [data-info] {padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;border-top:1px solid var(--line)}
+.bid-side h3 {display:flex;justify-content:space-between;align-items:center;gap:8px}
+.bid-side h3 span,.bid-clause b {color:var(--primary-dark);background:var(--accent-tint);border-radius:6px;padding:3px 8px;font-size:13px;font-variant-numeric:tabular-nums}
+.bid-progress {
+  --fill:linear-gradient(100deg,var(--primary),var(--teal) 85%,color-mix(in srgb,var(--teal),white 28%));
+  position:relative;overflow:hidden;border-radius:999px;
+  background:color-mix(in srgb,var(--primary) 14%,var(--soft));
+  box-shadow:inset 0 0 0 1px var(--line);
+}
+.bid-progress progress {display:block;width:100%;height:10px;appearance:none;border:0;background:transparent}
+.bid-progress progress::-webkit-progress-bar {background:transparent}
+.bid-progress progress::-webkit-progress-value {background:var(--fill);border-radius:999px;transition:width .4s ease}
+.bid-progress progress::-moz-progress-bar {background:var(--fill);border-radius:999px}
+@media (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  .bid-progress.is-running::after {
+    content:"";position:absolute;inset:0 auto 0 0;width:42%;pointer-events:none;
+    background:linear-gradient(110deg,transparent 5%,color-mix(in srgb,var(--teal) 65%,transparent),#fffD 54%,color-mix(in srgb,var(--primary) 60%,transparent),transparent 95%);
+    animation:bid-shimmer 1.9s linear infinite;
+  }
+  @keyframes bid-shimmer {from{transform:translateX(-100%)}to{transform:translateX(240%)}}
+}
+@media (prefers-reduced-motion:reduce) {
+  .bid-progress progress::-webkit-progress-value {transition:none}
+}
+@media (forced-colors:active) {
+  .bid-progress progress {appearance:auto}
+}
+.bid-summary {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:0}
+.bid-summary div {background:var(--soft);padding:10px 12px;border-radius:8px}
+.bid-summary dt {font-size:13px;color:var(--muted)}
+.bid-summary dd {margin:4px 0 0;font-weight:650;font-size:20px;font-variant-numeric:tabular-nums}
+.bid-clauses {border-top:1px solid var(--line);padding-top:6px}
+.bid-clause {display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:10px;line-height:1.7;font-size:14px;padding:10px 0}
+.bid-clause+.bid-clause {border-top:1px dashed var(--line)}
+.bid-main .exchange-card {grid-template-columns:minmax(0,1fr)}
+.bid-main .exchange-card>* {min-width:0}
+.bid-main .table-wrap {max-width:100%}
 .bid-grid details+details,.bid-list>div+.bid-list>div {border-top:1px solid var(--line)}
 .bid-grid pre {white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto;font:inherit}
-.bid-side progress {width:100%;accent-color:var(--primary)}
 .bid-stats {margin:10px 0 14px;gap:12px}
 .bid-stats>div {padding:12px 16px;flex:1;min-width:124px;background:var(--soft);border:1px solid var(--line);border-radius:var(--corner)}
 .bid-stats strong {display:block;margin-top:5px;font-size:20px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .bid-grid .button-group {flex-wrap:wrap;gap:6px;margin-block:8px}
 .bid-grid .button-group :is(input,select) {width:auto;max-width:100%}
 .bid-scroll,.bid-list {overflow:auto;max-height:46vh}
+[data-source-list] table {min-width:0;width:100%;table-layout:fixed}
+[data-source-list] th:last-child {width:210px}
+[data-source-list] .btn.text {white-space:normal;overflow-wrap:anywhere;text-align:left;max-width:100%}
+@container(max-width:540px){
+ [data-source-list] thead {display:none}
+ [data-source-list] :is(table,tbody,tr,td) {display:block;width:100%}
+ [data-source-list] td {padding:5px 8px}
+}
 .bid-scroll table {min-width:820px}
 .bid-scroll :is(th,td) {padding:5px;min-width:78px}
 .bid-scroll input {padding:5px;font-size:13px}
@@ -30,7 +80,9 @@
 .bid-foot {justify-content:space-between}
 .bid-grid textarea[name=content] {line-height:1.8}
 .bid-main:has([data-price]:not([hidden])) {overflow-wrap:anywhere}
-@media(max-width:1000px){
- .bid-grid,.bid-grid:has(.bid-side:not([open])) {grid-template-columns:minmax(0,1fr)}
- .bid-side {grid-row:1;position:static;max-height:40vh}
+@container(max-width:880px){
+ .bid-grid,.bid-grid.bid-wide,.bid-grid:has(.bid-side:not([open])) {grid-template-columns:minmax(0,1fr)}
+ .bid-grid .bid-side {grid-row:1;position:static}
+ .bid-side .bid-width {display:none}
+ .bid-assistant {max-height:42vh}
 }

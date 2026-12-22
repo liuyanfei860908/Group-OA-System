@@ -12,7 +12,24 @@ snapshot=$(cd -- "$1" && pwd -P)
 (cd -- "$snapshot" && checksums | cmp -s - SHA256SUMS) || fail '备份校验和验证失败。'
 cd -- "$project_dir"
 mkdir -- "$lock_dir" || fail '已有备份或恢复任务。'
-trap 'rmdir -- "$lock_dir"' EXIT
+stage=''
+cleanup_restore() {
+  if [[ -n $stage ]]; then rm -rf -- "$stage"; fi
+  rmdir -- "$lock_dir"
+}
+trap cleanup_restore EXIT
+legacy=1
+if [[ -f $snapshot/key-id ]]; then
+  legacy=0
+  key_id=$(cat "$snapshot/key-id")
+  [[ $key_id =~ ^oa-[A-Za-z0-9]{12}$ && $key_root == /* ]] || fail '备份密钥编号无效'
+  key_dir="$key_root/$key_id"
+  digest=$(master_digest "$key_dir/master")
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/oa-restore-XXXXXXXX")
+  node "$crypto" open "$key_dir" "db-$digest" "$snapshot/database.dump.enc" > "$stage/database.dump"
+  node "$crypto" open "$key_dir" "files-$digest" "$snapshot/attachments.tar.gz.enc" > "$stage/attachments.tar.gz"
+  snapshot=$stage
+fi
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -25,19 +42,7 @@ fi
 
 docker compose up -d --wait db
 docker compose exec -T db pg_restore --list < "$snapshot/database.dump" > /dev/null
-attachment_volume 'tar -tvzf -' < "$snapshot/attachments.tar.gz" | awk '
-  function uuid(s) {
-    return length(s) == 36 && s ~ /^[a-f0-9]+-[a-f0-9]+-[a-f0-9]+-[a-f0-9]+-[a-f0-9]+$/ &&
-      substr(s,9,1) == "-" && substr(s,14,1) == "-" && substr(s,19,1) == "-" && substr(s,24,1) == "-"
-  }
-  NF != 6 { invalid = 1; next }
-  $1 ~ /^d/ && $6 == "./" { root = 1; next }
-  $1 ~ /^d/ && $6 == "./android-releases/" { next }
-  $1 ~ /^-/ && substr($6,1,2) == "./" && uuid(substr($6,3)) { next }
-  $1 ~ /^-/ && $6 ~ /^\.\/android-releases\/.*\.apk$/ && uuid(substr($6,20,length($6)-23)) { next }
-  { invalid = 1 }
-  END { if (!root || invalid) exit 1 }
-' || fail '附件归档包含无效路径或文件类型。'
+validate_archive "$legacy" < "$snapshot/attachments.tar.gz" || fail '附件归档包含无效路径或文件类型。'
 attachment_volume 'test ! -e .restore-stage && test ! -e .restore-previous' || fail '存在未完成的恢复，请先检查附件卷。'
 
 if [[ $replace -eq 0 ]]; then
@@ -56,9 +61,12 @@ attachment_volume '
   }
   trap stage_cleanup EXIT
   tar -xzf - --no-same-owner --no-same-permissions -C .restore-stage
-  mv attachments .restore-previous
-  mv .restore-stage attachments
+  trap - EXIT
 ' < "$snapshot/attachments.tar.gz"
+if [[ $legacy == 0 && -s $key_dir/master ]]; then
+  attachment_volume "umask 077; cat > .restore-stage/$vault" < "$key_dir/master"
+fi
+attachment_volume 'mv attachments .restore-previous; mv .restore-stage attachments || { mv .restore-previous attachments; exit 1; }'
 
 if ! {
   printf 'BEGIN;\nDROP SCHEMA IF EXISTS public CASCADE;\nCREATE SCHEMA public AUTHORIZATION moumou;\n'

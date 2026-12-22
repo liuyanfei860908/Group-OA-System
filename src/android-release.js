@@ -35,7 +35,7 @@ async function apkMetadata(bytes, filename) {
     const { stdout: signing } = await run('apksigner', ['verify', '--print-certs', path], options);
     const certificates = [...signing.matchAll(/^Signer #\d+ certificate SHA-256 digest: ([a-f\d]{64})\s*$/gmi)];
     if (certificates.length !== 1 || certificates[0][1].toLowerCase() !== identity.certificateSha256) {
-      throw new HttpError(400, 'APK 的签名与某某集团OA办公管理平台 App 的发布证书不一致');
+      throw new HttpError(400, 'APK 的签名与某某OA App 的发布证书不一致');
     }
     const { stdout } = await run('aapt', ['dump', 'badging', path], options);
     const match = stdout.match(/^package: name='([^']+)' versionCode='(\d+)' versionName='([^']*)'/m);

@@ -292,3 +292,39 @@ RETURNS timestamptz LANGUAGE SQL STABLE AS $$
 $$;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS sidebar_order jsonb NOT NULL DEFAULT '{}';
+
+CREATE TABLE IF NOT EXISTS desktop_releases (
+  fingerprint text PRIMARY KEY,
+  version text NOT NULL UNIQUE,
+  published_at timestamptz NOT NULL DEFAULT now(),
+  notes text NOT NULL DEFAULT '电脑端应用更新',
+  backfilled boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS agent_tokens (
+  id serial PRIMARY KEY,
+  user_id integer NOT NULL REFERENCES users(id),
+  label text NOT NULL,
+  token_hash text UNIQUE NOT NULL,
+  ledger_write boolean NOT NULL DEFAULT false,
+  workflow_apply boolean NOT NULL DEFAULT false,
+  created_by integer NOT NULL REFERENCES users(id),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL,
+  last_used_at timestamptz,
+  revoked_at timestamptz
+);
+-- NULL identifies tokens issued before granular grants. Never expand them during migration.
+ALTER TABLE agent_tokens ADD COLUMN IF NOT EXISTS scopes text[];
+CREATE INDEX IF NOT EXISTS agent_tokens_user ON agent_tokens(user_id) WHERE revoked_at IS NULL;
+
+-- A disabled account must not regain its old agent credentials when reactivated.
+CREATE OR REPLACE FUNCTION revoke_user_agent_tokens() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE agent_tokens SET revoked_at=now() WHERE user_id=NEW.id AND revoked_at IS NULL;
+  RETURN NEW;
+END $$;
+CREATE OR REPLACE TRIGGER revoke_agent_tokens AFTER UPDATE ON users FOR EACH ROW
+  WHEN (OLD.password_hash IS DISTINCT FROM NEW.password_hash OR (OLD.active AND NOT NEW.active)
+    OR (NOT OLD.must_change_password AND NEW.must_change_password) OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at)
+  EXECUTE FUNCTION revoke_user_agent_tokens();

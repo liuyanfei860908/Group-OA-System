@@ -1,3 +1,4 @@
+import { reviewQueries } from './review-inbox.js';
 import { dimensionReport } from './dashboard-dimensions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, unlink } from 'node:fs/promises';
@@ -649,18 +650,14 @@ export async function saveLedger(db, user, kind, input, { id, status, autoNumber
     const placeholders = params.map((_, index) => '$' + (index + 1)).join(', ');
     let saved;
     if (autoNumber && kind === 'projects') {
-      const members = params.push(fields.branch_ids ?? [fields.branch_id]);
-      // The project identity sequence keeps generated numbers distinct. Skip any matching legacy number.
-      do {
-        ({ rows: [saved] } = await db.query(`WITH candidate AS (
-            SELECT nextval(pg_get_serial_sequence('projects', 'id'))::int AS id
-          )
-          INSERT INTO projects (id, number, ${columns.join(', ')})
-          SELECT id, 'XM-' || id, ${placeholders} FROM candidate
-          WHERE NOT EXISTS (SELECT FROM projects p WHERE p.deleted_at IS NULL AND lower(p.number)='xm-' || candidate.id
-            AND ${projectBranches} && $${members}::integer[])
-          ON CONFLICT (branch_id, lower(number)) WHERE deleted_at IS NULL DO NOTHING RETURNING id`, params));
-      } while (!saved);
+      const members = fields.branch_ids ?? [fields.branch_id];
+      while (!saved) {
+        const { rows: [{ id }] } = await db.query("SELECT nextval(pg_get_serial_sequence('projects','id'))::int AS id");
+        const number = 'XM-' + id;
+        if ((await matchingNumbers(db, kind, number)).some(row => members.includes(row.parent))) continue;
+        ({ rows: [saved] } = await db.query(`INSERT INTO projects (id, number, ${columns.join(', ')})
+          VALUES ($${params.length+1}, $${params.length+2}, ${placeholders}) RETURNING id`, [...params,id,number]));
+      }
     } else {
       const query = previous
         ? `UPDATE ${kind} SET ${columns.map((column, index) => column + ' = $' + (index + 1)).join(', ')},
@@ -1118,8 +1115,8 @@ export async function readDashboard(db, user, filters = {}) {
       ) ORDER BY m.month), '[]'::jsonb) FROM trend_months m LEFT JOIN monthly USING (month)) AS trend
     FROM contract_report`, conditions.values);
   const { cutoff:effectiveCutoff, contracts, trend, branches, period, supplierPayments, dimensionRows, ...summary } = report;
-  const pending = pendingLedgerReviews(user, {
-    branchId: filters.branchId, projectId: filters.projectId, sector: filters.sector, supplierId,
+  const pending = reviewQueries(user, false, {
+    branchId: filters.branchId, projectId: filters.projectId, sector: filters.sector,
   });
   summary.reviewCount = 0;
   if (pending.sql) {
@@ -1611,6 +1608,7 @@ export function mountLedger(app, { pool, attachmentDir }) {
   });
   app.get('/api/attachments/:id', async (req, res, next) => {
     const source = await attachmentSource(pool, req.user, req.params.id, attachmentDir);
+    if (req.mcpTool && !source.contents) source.contents=await readFile(source.path).catch(error=>{ throw attachmentError(error); });
     if (source.contents) return res.attachment(source.name).type('application/octet-stream').send(source.contents);
     res.set('Content-Type', 'application/octet-stream');
     res.download(source.path, source.name, error => {

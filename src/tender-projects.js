@@ -232,15 +232,13 @@ export function mountTenderProjects(app, { pool, transaction, audit, text, permi
   app.get(base + '/lots/dashboard', make, async (req, res) => {
     const { rows: items } = await pool.query(`SELECT l.id,p.id AS "projectId",p.name || ' · ' || l.name AS label,
       COALESCE(l.deadline_at,p.deadline_at) AS deadline,l.result,d.id AS draft,
-      jsonb_array_length(d.analysis->'items') AS clauses,
-      (SELECT count(*)::int FROM jsonb_array_elements(d.analysis->'items') item WHERE item->>'type'='disqualification'
-        AND position('['||(item->>'id')||']' in d.content)=0) AS risks,
-      (SELECT count(*)::int FROM jsonb_array_elements(d.analysis->'items') item WHERE item->>'required'='true'
-        AND NOT EXISTS(SELECT 1 FROM tender_materials m WHERE m.draft_id=d.id AND m.item_key=item->>'key' AND m.confirmed AND m.confirmed_branch_id=p.branch_id)) AS missing, d.content<>'' AS written,
-      (SELECT count(*) FROM tender_materials m WHERE m.draft_id=d.id AND m.confirmed AND m.confirmed_branch_id=p.branch_id AND EXISTS
-      (SELECT FROM jsonb_array_elements(d.analysis->'items') i WHERE i->>'key'=m.item_key))::int AS confirmed,
+      jsonb_array_length(d.studio->'chapters') AS clauses,
+      (SELECT count(*)::int FROM jsonb_array_elements(d.studio->'chapters') c WHERE c->>'changed'='true') AS risks,
+      (SELECT count(*)::int FROM jsonb_array_elements(d.studio->'chapters') c WHERE (c->>'confirmed') IS DISTINCT FROM 'true') AS missing,
+      d.content<>'' AS written,
+      (SELECT count(*)::int FROM jsonb_array_elements(d.studio->'chapters') c WHERE c->>'confirmed'='true') AS confirmed,
       EXISTS(SELECT FROM tender_archives a WHERE a.draft_id=d.id AND a.revision=d.revision) AS archived
-      FROM tender_lots l JOIN tender_projects p ON p.id=l.project_id LEFT JOIN tender_drafts d ON d.lot_id=l.id
+      FROM tender_lots l JOIN tender_projects p ON p.id=l.project_id LEFT JOIN tender_drafts d ON d.lot_id=l.id AND d.edition=2
       WHERE ${makerScope} AND l.review_status='approved' ORDER BY p.name,l.name,l.id`, projectActor(req.user));
     res.json({ items });
   });

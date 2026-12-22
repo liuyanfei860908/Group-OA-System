@@ -188,7 +188,7 @@ function renderControl(item, value, { organizations, accounts, upload, preview, 
     if (!upload) return current || `<span class="workflow-field-hint">${preview ? '正式填报时可上传' : '—'}</span>`;
     const accept = invoiceUpload ? (item.type === 'image' ? '.jpg,.jpeg,.png' : '.pdf,.jpg,.jpeg,.png,.xml') :
       item.type === 'image' ? 'image/*' : '';
-    return `<input type="file"${id}${name} data-workflow-upload multiple${attribute('accept', accept)}${isBlank(value) ? isRequired : ''}>${current}`;
+    return `<input type="file"${id}${name} data-workflow-upload multiple${attribute('accept', accept)}${isBlank(value) ? isRequired : ''}>${current}<small>单个文件不超过 10 MB，未关联申请的上传文件保留 7 天。</small>`;
   }
   const phone = item.type === 'phone' ? attribute('pattern', String.raw`\s*(?=(?:\D*\d){7,20}\D*$)\+?\d[\d \(\)\-]*\s*`) + ' title="请输入包含 7 至 20 位数字的联系电话"' : '';
   return `<input type="${inputType(item.type)}"${id}${name}${placeholder}${bounds}${numericStep}${maxlength}${phone}${isRequired} value="${escape(value)}">`;

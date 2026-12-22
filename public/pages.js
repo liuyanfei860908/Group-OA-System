@@ -138,7 +138,7 @@ export async function dashboard(params) {
   const paramsLink = subfilter(params);
   const drill = { ...baseFilters(params), projectId: params.projectId };
   const eventsThrough = { ...drill, dateTo: params.cutoff || today(), status: 'approved' };
-  const canReview = has('contract.review') || has('finance.review');
+  const canReview = has('contract.review') || has('finance.review') || has('tender.review') || has('tender.library');
   const canApprove = Boolean(session.user.workflowAccess?.approve?.length);
   const queueActions =
     (canApprove ? linkBtn('待我审批', routeUrl('workflow-inbox'), '', 'check') : '') +

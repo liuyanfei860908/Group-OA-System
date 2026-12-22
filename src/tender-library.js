@@ -35,7 +35,7 @@ export async function tenderProposalReviewNotice(db, user) {
   if (!can(user, 'tender.library')) return null;
   const { rows: [notice] } = await db.query(`SELECT 'library-proposals' AS category, count(*)::integer AS count,
     max(r.submitted_at) AS latest FROM tender_library_proposals r
-    WHERE ${maintainScope} AND ${sensitiveScope} AND r.status='pending'`, actor(user));
+    WHERE ${maintainScope} AND ${sensitiveScope} AND r.status='pending' AND r.submitted_by<>$4`, [...actor(user),user.id]);
   return notice;
 }
 export function tenderProposalReviewInbox(user, completed) {
@@ -50,8 +50,8 @@ export function tenderProposalReviewInbox(user, completed) {
         false AS available FROM ${source} WHERE ${scope} AND r.reviewed_by=$4 AND r.status IN ('approved','rejected')`
     : `SELECT 'library-proposals' AS kind,r.id,r.submitted_at AS updated_at,'' AS number,r.title,
         p.name AS project_name,b.name AS branch_name,NULL::numeric AS amount
-        FROM ${source} WHERE ${scope} AND r.status='pending'`;
-  return { sql,values:completed ? [...actor(user),user.id] : actor(user) };
+        FROM ${source} WHERE ${scope} AND r.status='pending' AND r.submitted_by<>$4`;
+  return { sql,values:[...actor(user),user.id] };
 }
 const today = "(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date";
 const available = `r.deleted_at IS NULL AND v.status='published' AND (s.id IS NULL OR s.active) AND (v.valid_from IS NULL OR v.valid_from <= ${today})
@@ -108,6 +108,25 @@ function text(value, max, required = false) {
   }
   return value.trim();
 }
+
+// Only static SQL expressions are interpolated. User terms stay in bound arrays.
+function searchPatterns(value) {
+  const terms = text(value,160).normalize('NFKC').split(/[\s,、]+/).filter(Boolean);
+  return [...new Set(terms)].map(term => {
+    const compact = term.replace(/[-‐‑–—]/g,'');
+    return '%' + (compact || term).replace(/[\\%_]/g,'\\$&') + '%';
+  });
+}
+
+function matches(expression, parameter) {
+  return `(cardinality(${parameter}::text[])=0 OR
+    regexp_replace(normalize(coalesce(${expression},''),NFKC),'[[:space:]‐‑–—-]+','','g')
+    ILIKE ALL(${parameter}::text[]))`;
+}
+
+const librarySearch = `concat_ws('|',v.title,s.name,coalesce(b.name,CASE WHEN s.name IS NULL THEN '集团' END),
+  ${fields.map(key=>"v.details->>'"+key+"'").join(',')},
+  (SELECT string_agg(f.filename,'|') FROM tender_library_files f WHERE f.version_id=v.id))`;
 
 function date(value) {
   if (value == null || value === '') return null;
@@ -231,6 +250,15 @@ export async function assertLibrarySnapshotAccess(db,user,draftId,fileId = null)
   if (rowCount) throw new HttpError(403,'当前账号无权读取引用的敏感原件。');
 }
 
+export async function bidLibrary(db, user, lot, fileIds = null) {
+  const {rows}=await db.query(`SELECT ${columns} FROM ${sources} WHERE ${useScope}
+    AND (NOT r.sensitive OR $2) AND ${available}
+    AND (v.valid_to IS NULL OR v.valid_to>=GREATEST(current_date,$3::date))
+    AND ($4::integer[] IS NULL OR EXISTS(SELECT FROM tender_library_files f WHERE f.version_id=v.id AND f.id=ANY($4)))
+    ORDER BY v.id FOR SHARE OF r,v`,[lot.branchId,can(user,'tender.sensitive'),lot.deadlineAt,fileIds]);
+  return rows.filter(row=>row.files.length);
+}
+
 export function mountTenderLibrary(app,{pool,permit,transaction,audit,ownedDraft,assertApprovedLot,attachmentDir}) {
   const base='/api/tenders/library';
   const gate = permission => (req,_res,next) => { permit(req.user,permission); next(); };
@@ -320,17 +348,17 @@ export function mountTenderLibrary(app,{pool,permit,transaction,audit,ownedDraft
       AND ($1 OR signer.id=ANY($2::integer[])) AND ($3::integer[] IS NULL OR p.sector_id=ANY($3))
       AND ($7::int[] IS NULL OR p.id=ANY($7))
       AND NOT EXISTS (SELECT FROM tender_library_records r WHERE r.contract_id=c.id AND r.deleted_at IS NULL)
-      AND concat_ws(' ',c.name,c.number,c.party_b,p.name) ILIKE '%' || $4 || '%'
+      AND ${matches("concat_ws('|',c.name,c.number,c.party_a,c.party_b,p.name,p.number)",'$4')}
       ORDER BY signer.id NULLS FIRST,c.signed_date DESC,c.id DESC LIMIT $5 OFFSET $6`,
-      [groupManager(req.user),branchIds(req.user),req.user.sectorIds,text(req.query.q,160),...paging.parameters,req.user.projectIds]);
+      [groupManager(req.user),branchIds(req.user),req.user.sectorIds,searchPatterns(req.query.q),...paging.parameters,req.user.projectIds]);
     res.json(paging.result(rows));
   });
 
   app.get(base,manage,async (req,res) => {
     const paging=tenderPagination(req.query.page);
     const {rows}=await pool.query(`SELECT ${columns},r.grant_branches AS grants FROM ${sources}
-      WHERE ${maintainScope} AND ${sensitiveScope} AND r.deleted_at IS NULL AND ($4='' OR kind=$4) AND ($5='' OR v.title ILIKE '%' || $5 || '%' OR v.details::text ILIKE '%' || $5 || '%')
-      ORDER BY r.id DESC,v.number DESC LIMIT $6 OFFSET $7`,[...actor(req.user),text(req.query.kind,24),text(req.query.q,160),...paging.parameters]);
+      WHERE ${maintainScope} AND ${sensitiveScope} AND r.deleted_at IS NULL AND ($4='' OR kind=$4) AND ${matches(librarySearch,'$5')}
+      ORDER BY r.id DESC,v.number DESC LIMIT $6 OFFSET $7`,[...actor(req.user),text(req.query.kind,24),searchPatterns(req.query.q),...paging.parameters]);
     res.json(paging.result(rows));
   });
 
@@ -420,13 +448,13 @@ export function mountTenderLibrary(app,{pool,permit,transaction,audit,ownedDraft
     if (!['pending','approved','rejected'].includes(state)) throw new HttpError(400,'请选择有效的审核状态。');
     const {rows}=await pool.query(`SELECT ${proposalSelect},u.name AS "submitter",b.name AS "branchName"
       FROM tender_library_proposals r JOIN users u ON u.id=r.submitted_by LEFT JOIN branches b ON b.id=r.branch_id
-      WHERE ${maintainScope} AND ${sensitiveScope} AND r.status=$4 AND ($5::int IS NULL OR r.id=$5) ORDER BY r.id DESC LIMIT $6 OFFSET $7`,
-      [...actor(req.user),state,req.query.proposalId === undefined ? null : id(req.query.proposalId),...paging.parameters]);
+      WHERE ${maintainScope} AND ${sensitiveScope} AND r.status=$4 AND (r.status<>'pending' OR r.submitted_by<>$8) AND ($5::int IS NULL OR r.id=$5) ORDER BY r.id DESC LIMIT $6 OFFSET $7`,
+      [...actor(req.user),state,req.query.proposalId === undefined ? null : id(req.query.proposalId),...paging.parameters,req.user.id]);
     res.json(paging.result(rows));
   });
   app.get(base+'/proposals/:proposalId/file',manage,async(req,res)=>{
     const {rows:[file]}=await pool.query(`SELECT filename,mime_type,document FROM tender_library_proposals r
-      WHERE ${maintainScope} AND ${sensitiveScope} AND id=$4`,[...actor(req.user),id(req.params.proposalId)]);
+      WHERE ${maintainScope} AND ${sensitiveScope} AND id=$4 AND (r.status<>'pending' OR r.submitted_by<>$5)`,[...actor(req.user),id(req.params.proposalId),req.user.id]);
     if (!file) throw denied();
     await log(pool,req,req.query.preview==='1'?'proposal-preview':'proposal-download',null,{proposalId:id(req.params.proposalId)});
     sendTenderProof(req,res,file);
@@ -437,7 +465,7 @@ export function mountTenderLibrary(app,{pool,permit,transaction,audit,ownedDraft
     const reason=text(body.reason,2000,body.status==='rejected');
     const result=await change(req,async(db,user)=>{
       const {rows:[proposal]}=await db.query(`SELECT ${proposalSelect},r.draft_id,r.file_id FROM tender_library_proposals r
-        WHERE ${maintainScope} AND ${sensitiveScope} AND r.id=$4 FOR UPDATE`,[...actor(user),id(req.params.proposalId)]);
+        WHERE ${maintainScope} AND ${sensitiveScope} AND r.id=$4 AND r.submitted_by<>$5 FOR UPDATE`,[...actor(user),id(req.params.proposalId),user.id]);
       if (!proposal) throw denied();
       if (proposal.status!=='pending') {
         if (proposal.status===body.status) return proposal;
@@ -604,11 +632,11 @@ export function mountTenderLibrary(app,{pool,permit,transaction,audit,ownedDraft
     const paging=tenderPagination(req.query.page);
     const q=req.query;
     const {rows}=await pool.query(`SELECT ${columns} FROM ${sources} WHERE ${eligible}
-      AND ($3='' OR r.kind=$3) AND ($4='' OR concat_ws(' ',v.title,s.name,b.name,v.details::text) ILIKE '%' || $4 || '%')
-      AND ($5='' OR v.details->>'category' ILIKE '%' || $5 || '%') AND ($6='' OR v.details->>'model' ILIKE '%' || $6 || '%')
-      AND ($7='' OR s.name ILIKE '%' || $7 || '%')
+      AND ($3='' OR r.kind=$3) AND ${matches(librarySearch,'$4')}
+      AND ${matches("v.details->>'category'",'$5')} AND ${matches("v.details->>'model'",'$6')}
+      AND ${matches('s.name','$7')}
       ORDER BY r.kind,v.title,v.id LIMIT $8 OFFSET $9`,[lot.branchId,can(req.user,'tender.sensitive'),
-      text(q.kind,24),text(q.q,160),text(q.category,160),text(q.model,160),text(q.supplier,160),...paging.parameters]);
+      text(q.kind,24),searchPatterns(q.q),searchPatterns(q.category),searchPatterns(q.model),searchPatterns(q.supplier),...paging.parameters]);
     res.json(paging.result(rows));
   });
 

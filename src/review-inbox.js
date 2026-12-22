@@ -6,7 +6,7 @@ import { tenderReviewInbox } from './tender-projects.js';
 const pageSize = 30;
 const kinds = new Set(['contracts','changes','invoices','payments','tenders','library-proposals']);
 
-function reviewQueries(user, completed, filters = {}) {
+export function reviewQueries(user, completed, filters = {}) {
   const sources = [completed ? completedLedgerReviews(user) : pendingLedgerReviews(user, filters)];
   if (completed || !['branchId','projectId','sector'].some(key => filters[key])) {
     sources.push(tenderReviewInbox(user, completed), tenderProposalReviewInbox(user, completed));

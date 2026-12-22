@@ -1,8 +1,10 @@
+import { openConfirmPopover, closeConfirmPopover } from './confirm-popover.js';
+import { agentPage } from './agent-cli.js?v=mac-install-1';
 import { bindGroupNews } from './group-news.js?v=weather-108';
 import {bindSidebarOrder,refreshSidebarOrder} from './sidebar-order.js?v=sidebar-motion-1';
-import {bindSidebar} from './sidebar.js?v=phone-layout-1';
+import {bindSidebar} from './sidebar.js?v=nav-hint-2';
 import { tenderProjectsPage, bindTenderProjects } from './tender-projects.js?v=multi-branch';
-import { tenderLibraryPage, tenderProposalReviewPage, bindTenderLibrary, knowledgeGroups, knowledgeKind, knowledgePath } from './tender-library.js?v=bid-navigation';
+import { tenderLibraryPage, tenderProposalReviewPage, bindTenderLibrary, knowledgeGroups, knowledgeKind, knowledgePath } from './tender-library.js?v=library-labels-1';
 import { bindContractSearch } from './contract-search.js?v=20261209-upstream-no-supplier';
 import { avatarEditor, avatarMarkup, bindAvatarEditor } from './avatar.js?v=company-avatar-label';
 import { mountChat, unmountChat, syncAppBadge } from './chat.js?v=work-badge-1';
@@ -11,15 +13,16 @@ import { similarSuppliers } from './suppliers.js?v=business-export';
 import { api, choices, has, refreshOptions, session } from './client.js';
 import { loadInbox, mailAction } from './personal-mail.js?v=mail-save';
 import { personalProfileEditor, personalSpaceEditor, personalSpacePage, personalSpaceSections } from './personal-space.js?v=mail-save';
-import { androidApp, bindBrowserQr, browserQrMarkup, browserQrToggle, scanLoginQr } from './qr-login.js?v=login-brand-layout';
-import { branchDetail, canImportLedger, contractTypeOptions, dashboard, detailPage, excel, inputInvoices, ledgerMenuNames, ledgerMenuRoute, ledgerPage, reviewMenuItems as ledgerReviewMenuItems, reviewMenuNames, reviews, sectorOptions, supplierReportPage } from './pages.js?v=insights-unified';
-import { contractRuleNames, deleteSettingButton, dictionariesPage, dictionaryEditor, directoryList, settingsMenu, settingsMenuMarkup, settingsNames, softwareVersionLabel, storagePage, themeChoices, themesPage, versionMaintenancePage } from './settings.js?v=tender-storage';
-import { bindTenderEditor, submitTender, submitTenderModel, tenderMenu, tenderModelsPage, tenderPage, tenderRoute } from './tenders.js?v=bid-names-1';
+import { androidApp, bindBrowserQr, scanLoginQr } from './qr-login.js?v=login-wave-1';
+import { renderLogin } from './login-view.js?v=login-architecture-1';
+import { branchDetail, canImportLedger, contractTypeOptions, dashboard, detailPage, excel, inputInvoices, ledgerMenuNames, ledgerMenuRoute, ledgerPage, reviewMenuItems as ledgerReviewMenuItems, reviewMenuNames, reviews, sectorOptions, supplierReportPage } from './pages.js?v=review-1218';
+import { accessHeading, contractRuleNames, deleteSettingButton, dictionariesPage, dictionaryEditor, directoryList, settingsMenu, settingsMenuMarkup, settingsNames, softwareVersionLabel, storagePage, themeChoices, themesPage, versionMaintenancePage } from './settings.js?v=vault-1';
+import { submitTenderModel, tenderMenu, tenderModelsPage, tenderPage, tenderRoute } from './tenders.js?v=chapter-2';
 import {
   actionNames, badge, btn, chart, details, empty, errorBlock, escape, field, head, icon, input, passwordField,
   kinds, linkBtn, list, options, ordinary, pair, query, routeUrl, select, statusNames, table, time, today
 } from './ui.js?v=trend-view';
-import { bindWorkflowPermissionFields, grantedWorkflowNames, refreshWorkflowCatalog, requestMenuNames, workflowApplicationsPage, workflowInboxPage, workflowPermissionFields, workflowReviewMenuItems, workflowReviewNames, workflowDataPage, workflowMessagePage } from './workflows.js?v=workflow-initiator-link';
+import { bindWorkflowPermissionFields, grantedWorkflowNames, refreshWorkflowCatalog, requestMenuNames, workflowApplicationsPage, workflowInboxPage, workflowPermissionFields, workflowReviewMenuItems, workflowReviewNames, workflowDataPage, workflowMessagePage } from './workflows.js?v=review-1218';
 import { workflowManagementPage } from './workflow-management.js?v=workflow-initiator-link';
 import { workflowPresets } from './workflow-presets.js';
 import { completedReviewsPage, pendingReviewsPage } from './review-inbox.js?v=personal-reviews';
@@ -28,7 +31,7 @@ const app = document.querySelector('#app');
 if (androidApp) {
   const sheet = document.createElement('link');
   sheet.rel = 'stylesheet';
-  sheet.href = '/phone.css?v=1';
+  sheet.href = '/phone.css?v=drawer-1';
   document.head.append(sheet);
 }
 const dialog = document.querySelector('#dialog');
@@ -81,7 +84,6 @@ const applicationMenuNames = () => Object.fromEntries(
 const applicationMenuItems = () => grantedWorkflowNames(session.user, 'apply').map(([kind, name]) => [kind, applicationLabel(kind, name)]);
 
 const platformName = '某某集团OA办公管理平台';
-const loginModeKey = 'moumou.login-mode';
 const brandLockup = '<span class="brand-lockup"><img src="/brand.svg" alt="某某集团"></span>';
 const groupName = () => session.options.organization?.name ?? '某某集团';
 const logo = url => '<a class="brand" href="' + url + '" aria-label="' + platformName + '">' +
@@ -214,6 +216,7 @@ function shell(current, content, category) {
   const subpage=knowledgeTrail?.at(-1) || (labels && Object.hasOwn(labels,selectedCategory) ? labels[selectedCategory] : '');
   return '<div class="shell"><aside class="sidebar" id="sidebar">' + logo('#' + landing()) +
     '<button class="nav-collapse" type="button" aria-controls="sidebar">' + icon('right') + '</button>' +
+    '<span class="nav-tooltip" aria-hidden="true" hidden></span>' +
     '<div class="nav-indicator" aria-hidden="true"></div><div data-nav-groups><div data-workbench-navigation data-page="' + escape(current) + '" data-category="' + escape(selectedCategory) + '">' +
     workbenchNavigation(current, selectedCategory) + '</div>' +
     navGroup('业务台账', businessNav, businessPage, selectedCategory) +
@@ -307,6 +310,7 @@ function setupPhone() {
 
 function renderShell(page, content, category) {
   stopBrowserQr?.();
+  stopBrowserQr = undefined;
   const previous = sidebarView?.destroy();
   const lastRoute = app.querySelector('.workspace')?.dataset.route;
   const sidebarScroll = app.querySelector('#sidebar')?.scrollTop ?? 0;
@@ -369,32 +373,11 @@ function syncWorkNotifications() {
   }
 }
 
-function bindLoginMode(shell) {
-  const button = shell.querySelector('[data-login-theme-toggle]');
-  let saved;
-  try { saved = localStorage.getItem(loginModeKey); } catch {}
-  const systemMode = matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day';
-  function apply(mode) {
-    shell.dataset.loginMode = mode;
-    const dark = mode === 'night';
-    const label = dark ? '切换到日间模式' : '切换到夜间模式';
-    button.title = label;
-    button.setAttribute('aria-label', label);
-    button.innerHTML = icon(dark ? 'sun' : 'moon');
-  }
-  apply(saved === 'day' || saved === 'night' ? saved : systemMode);
-  button.addEventListener('click', () => {
-    const mode = shell.dataset.loginMode === 'night' ? 'day' : 'night';
-    apply(mode);
-    try { localStorage.setItem(loginModeKey, mode); } catch {}
-  });
-}
-
 document.addEventListener('session-replaced', () => {
   ++routeRequest;
   stopChart?.();
   stopChart = undefined;
-  closeLedgerPrompt?.();
+  closeConfirmPopover();
   document.querySelectorAll('dialog[open]').forEach(item => item.close());
   session.user = null;
   session.options = { branches: [], sectors: [], roles: [] };
@@ -408,6 +391,7 @@ function login(showError = session.exitReason || '') {
   clearInterval(passwordSessionTimer);
   clearTimeout(passwordReminderTimer);
   stopBrowserQr?.();
+  stopBrowserQr = undefined;
   workflowEvents?.close();
   workflowEvents = undefined;
   unmountChat();
@@ -417,32 +401,12 @@ function login(showError = session.exitReason || '') {
     if (!document.hidden) void api('/me').catch(() => {});
   }, 10000);
   const qrAvailable = !change && !androidApp;
-  const androidDownload = qrAvailable ?
-    '<a class="android-login-download" href="/android">' +
-    '<span><strong>下载安卓 App</strong><small>点击下载</small></span></a>' : '';
   sidebarView?.destroy();
   sidebarView = undefined;
-  app.innerHTML = '<div class="login-shell"><button type="button" class="login-theme-toggle" data-login-theme-toggle></button>' +
-    '<div class="login-graphic" aria-hidden="true">' +
-    '<div class="login-orbits"><i></i><i></i><i></i><i></i><i></i></div></div>' +
-    '<section class="login-art" aria-labelledby="login-platform"><div class="brand">' + brandLockup + '</div>' +
-    '<div class="login-intro"><h1 id="login-platform" aria-label="' + platformName +
-    '"><span>某某集团</span><span>OA办公管理平台</span></h1><p>流程审批、协同办公、工作台与经营分析</p></div>' +
-    '<p class="login-motto">协同办公，高效管理</p></section><main class="login-area">' +
-    '<form class="login-form" aria-labelledby="login-heading" id="' + (change ? 'required-password' : 'login-form') + '">' +
-    (qrAvailable ? browserQrToggle() : '') +
-    '<header><h2 id="login-heading">' + (change ? '设置新密码' : '登录管理平台') + '</h2>' +
-    (change ? '<p>首次登录或管理员重置密码后，请设置新密码。</p>' : '<p>请使用管理员分配的账号登录。</p>') + '</header>' +
-    '<div class="form-error">' + (showError ? errorBlock(showError) : '') + '</div>' +
-    (change ? passwordInputs() : field('账号', input('username', '', 'autocomplete="username" required maxlength="64"')) +
-      passwordField('密码', 'password', 'autocomplete="current-password" required maxlength="128"')) +
-    '<button type="submit" class="btn primary">' + (change ? '保存并进入' : '登录') + '</button>' +
-    (change ? btn('退出登录', 'data-action="logout"', '', 'logout') : '') +
-    androidDownload + '</form>' +
-    (qrAvailable ? browserQrMarkup() : '') + '</main>' +
-    '<footer class="login-footer"><span class="login-software-version" hidden></span>' +
-    '</footer></div>';
-  bindLoginMode(app.firstElementChild);
+  app.innerHTML = '<div class="login-shell"></div>';
+  renderLogin(app.firstElementChild, {
+    brandLockup, platformName, qrAvailable, showError, changeFields: change ? passwordInputs() : ''
+  });
   syncAppBadge(null);
   if (!change && !androidApp && matchMedia('(min-width: 761px) and (pointer: fine) and (hover: hover)').matches) {
     app.querySelector('#login-form [name=username]').focus({ preventScroll: true });
@@ -528,7 +492,7 @@ function watchWorkflowChanges() {
 }
 
 async function render({ checkWorkflowAccess = false } = {}) {
-  closeLedgerPrompt?.();
+  closeConfirmPopover();
   const sequence = ++routeRequest;
   if (checkWorkflowAccess) await refreshWorkflowAccess();
   if (sequence !== routeRequest) return;
@@ -538,6 +502,11 @@ async function render({ checkWorkflowAccess = false } = {}) {
   const theme = session.options.theme;
   document.documentElement.dataset.theme = theme?.selectedTheme ?? theme?.defaultTheme ?? 'classic';
   let { page, id, params } = route();
+  if (page === 'tender-models') {
+    page = 'agent-cli';
+    params.view = 'models';
+    history.replaceState(history.state, '', routeUrl(page, params));
+  }
   if (page === 'android-releases' || page === 'backup') {
     params = page === 'backup' ? { view: 'backup' } : {};
     page = 'settings';
@@ -635,7 +604,11 @@ async function render({ checkWorkflowAccess = false } = {}) {
     else if (page==='tenders' && tenderView==='projects' && has('tender.project')) result=await tenderProjectsPage('projects',params);
     else if (page==='tenders' && tenderView==='library' && has('tender.library')) result=tenderLibraryPage(selectedCategory);
     else if (page === 'tenders' && (has('tender.write') || (tenderView==='archive' && has('tender.project')))) result = await tenderPage(tenderView, detail ? id : '', params);
-    else if (page === 'tender-models' && has('system.admin')) result = await tenderModelsPage();
+    else if (page === 'agent-cli' && has('system.admin')) {
+      const models = params.view === 'models';
+      result = models ? await tenderModelsPage() : await agentPage(workflowActions);
+      result.html = accessHeading(models) + result.html;
+    }
     else if (page === 'settings' && has('system.admin')) result = await versionMaintenancePage(params.view);
     else if (page === 'workflow-settings' && (has('system.admin') || has('workflow.manage'))) result = await workflowManagementPage(params,workflowActions);
     else if (page === 'themes' && has('system.admin')) result = await themesPage();
@@ -653,8 +626,6 @@ async function render({ checkWorkflowAccess = false } = {}) {
     result.bind?.(app);
     if ((page==='reviews' && params.category==='tenders') || (page==='tenders' && tenderView==='projects')) bindTenderProjects(app,render,showModal,submitForm);
     if (page==='tenders' && tenderView==='library') bindTenderLibrary(app);
-    const tenderEditor = app.querySelector('#tender-editor');
-    if (tenderEditor) bindTenderEditor(tenderEditor, result.tenderDraft, result.categories);
     const search = app.querySelector('#contract-search');
     if (search) bindContractSearch(search);
     const amountChart = app.querySelector('.amount-chart');
@@ -695,6 +666,7 @@ const organizationAuditActions = {
 };
 const auditActions = {
   ...actionNames, ...organizationAuditActions,
+  'agent.issue':'签发智能体令牌', 'agent.revoke':'撤销智能体令牌', 'agent.delete':'删除智能体令牌记录', 'agent.access':'智能体请求', 'agent.denied':'智能体请求被拒绝',
   'projects.delete':'删除项目', 'contracts.delete':'删除合同', 'invoices.delete':'删除发票',
   'contracts.unlink':'解除总包关联', 'changes.delete':'联删变更合同', 'payments.delete':'删除收付款',
   'workflow.submit': '提交流程', 'workflow.resubmit': '重新提交流程', 'workflow.approve': '审批通过',
@@ -705,7 +677,7 @@ const auditActionLabel = action => Object.hasOwn(auditActions, action) ? auditAc
 function auditTarget(item) {
   const labels = {
     unit: '组织', person: '人员', post: '岗位', users: '账号', branches: '分公司', group_organization: '集团',
-    system_settings: '系统设置', data_dictionaries: '数据字典', audit_events: '操作记录',
+    'tender-models': '模型 API 接入', agent_tokens: '智能体令牌', system_settings: '系统设置', data_dictionaries: '数据字典', audit_events: '操作记录',
     suppliers: '供应商关联', supplier_catalog: '供应商字典', android_releases: '安卓 App',
     tenders: '标书', 'tender-projects': '投标立项', 'tender-archives': '标书存档',
     workflow_requests: '流程申请', workflow_templates: '流程模板',
@@ -990,7 +962,12 @@ async function editPermissions(id) {
     projectChoices.querySelector('[role="status"]').textContent = '已选 ' + selected + ' 个项目 · ' +
       (visible ? '当前显示 ' + visible + ' 个' : '当前范围内无匹配项目');
   };
+  const otherRoles = form.querySelectorAll('input[name="role"]:not([value="admin"])');
   const updateScope = () => {
+    for (const role of otherRoles) {
+      if (adminRole.checked) role.checked = false;
+      role.disabled = adminRole.checked;
+    }
     if (adminRole.checked) {
       groupScope.checked = true;
       companyScopes.forEach(choice => { choice.checked = false; });
@@ -1745,60 +1722,11 @@ function deleteSetting(kind, id, name) {
   });
 }
 
-let closeLedgerPrompt;
-
 async function deleteLedger(kind, id, target) {
   const path = '/ledger/' + kind + '/' + Number(id);
-  const pop = document.createElement('div');
-  pop.className = 'ledger-confirm';
-  pop.setAttribute('role', 'dialog');
-  pop.setAttribute('aria-labelledby', 'ledger-confirm-title');
-  pop.innerHTML = '<strong id="ledger-confirm-title">确认删除' + escape(kinds[kind].single) + '？</strong>' +
-    '<div role="status">正在核对删除范围…</div><footer>' +
-    btn('取消', '', 'small') + btn('确认删除', 'disabled', 'small danger') + '</footer>';
-  const preview = pop.querySelector('[role="status"]');
-  const [cancelButton, confirm] = pop.querySelectorAll('button');
-  const events = new AbortController();
-  const { signal } = events;
-  function close() {
-    events.abort();
-    pop.remove();
-    closeLedgerPrompt = undefined;
-  }
-  function cancelPrompt() {
-    close();
-    target.focus({preventScroll:true});
-  }
-  closeLedgerPrompt?.();
-  closeLedgerPrompt = close;
-  document.body.append(pop);
-  cancelButton.onclick = cancelPrompt;
-  document.addEventListener('click', event => {
-    if (!pop.contains(event.target)) close();
-  }, {capture:true, signal});
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      cancelPrompt();
-    }
-  }, {signal});
-  window.addEventListener('resize', close, {signal});
-  document.addEventListener('scroll', event => {
-    if (!pop.contains(event.target)) close();
-  }, {capture:true, signal});
-  function position() {
-    const rect = target.getBoundingClientRect();
-    const center = rect.left + rect.width / 2;
-    const left = Math.max(10, Math.min(center - pop.offsetWidth / 2, innerWidth - pop.offsetWidth - 10));
-    const above = rect.top > innerHeight - rect.bottom;
-    pop.classList.toggle('above', above);
-    pop.style.left = left + 'px';
-    pop.style.setProperty('--tip', Math.max(14, Math.min(center - left, pop.offsetWidth - 14)) + 'px');
-    pop.style.maxHeight = Math.max(0, (above ? rect.top : innerHeight - rect.bottom) - 20) + 'px';
-    pop.style.top = (above ? rect.top - pop.offsetHeight - 10 : rect.bottom + 10) + 'px';
-  }
-  position();
-  cancelButton.focus({preventScroll:true});
+  const { preview, cancelButton, confirm, signal, close, position } = openConfirmPopover(target, {
+    title: '确认删除' + kinds[kind].single + '？', description: '正在核对删除范围…', label: '确认删除', pending: true
+  });
   let impact;
   try {
     impact = await api(path + '/delete-preview');
@@ -1993,12 +1921,9 @@ app.addEventListener('submit', event => {
   } else if(form.id==='tender-start'){
     void submitForm(form,event,async values=>{
       const lotId=Number(values.get('lotId'));
-      const id=Number(form.dataset.id);
-      const result=await api(id?'/tenders/drafts/'+id+'/bind':'/tenders/lots/'+lotId+'/workspace',{method:'POST',data:{lotId}});
+      const result=await api('/tenders/lots/'+lotId+'/workspace',{method:'POST',data:{lotId}});
       navigate(tenderRoute('make',result.id).slice(1));
     });
-  } else if (form.id === 'tender-editor') {
-    void submitForm(form, event, (values, intent) => submitTender(form, values, intent));
   } else if (form.dataset.tenderArchive) {
     void submitForm(form, event, async values => {
       await api('/tenders/drafts/' + Number(form.dataset.tenderArchive) + '/archive', {

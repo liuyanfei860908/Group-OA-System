@@ -25,6 +25,42 @@ export function bindSidebar(bar, user, expanded, previous) {
     try { localStorage.setItem(key,JSON.stringify({compact,width})); } catch {}
   }
   const rail = () => compact && desktop.matches;
+  const tooltip = bar.querySelector('.nav-tooltip');
+  let labelMotion;
+  function hideLabel() {
+    labelMotion?.cancel();
+    tooltip.hidden = true;
+  }
+  function fadeLabel() {
+    if (tooltip.hidden || reduced.matches) return hideLabel();
+    const opacity = Number(getComputedStyle(tooltip).opacity);
+    if (!opacity) return hideLabel();
+    labelMotion?.cancel();
+    labelMotion = tooltip.animate([{opacity},{opacity:0}],{duration:150*opacity,easing:'ease-out'});
+    labelMotion.onfinish = hideLabel;
+  }
+  function showLabel(event) {
+    const link = event.target;
+    if (!rail() || popup || event.buttons || event.pointerType === 'touch' || !link.matches(primary)) return;
+    if (event.type === 'focusin' && !link.matches(':focus-visible')) return;
+    const box = link.getBoundingClientRect();
+    labelMotion?.cancel();
+    tooltip.textContent = link.querySelector('.nav-name').textContent;
+    tooltip.style.top = Math.max(24,Math.min(innerHeight-24,box.top+box.height/2))+'px';
+    tooltip.hidden = false;
+    if (!reduced.matches) labelMotion = tooltip.animate([{opacity:0},{opacity:1}],
+      {delay:100,duration:200,easing:'ease-out',fill:'backwards'});
+  }
+  bar.addEventListener('pointerenter',showLabel,true);
+  bar.addEventListener('pointerleave',event => {
+    if (event.target.matches(primary)) fadeLabel();
+  },true);
+  bar.addEventListener('focusin',showLabel);
+  bar.addEventListener('focusout',fadeLabel);
+  bar.addEventListener('pointerdown',hideLabel);
+  bar.addEventListener('scroll',hideLabel);
+  window.addEventListener('blur',hideLabel,{signal});
+
   function position() {
     // A menu button changes the browsing target without changing the page.
     const target = popup?.previousElementSibling || (browsing && bar.querySelector(browsing));
@@ -69,10 +105,10 @@ export function bindSidebar(bar, user, expanded, previous) {
     popup.style.top = Math.max(10,Math.min(box.top,innerHeight-popup.offsetHeight-10))+'px';
   }
   function sync() {
+    hideLabel();
     if (popup && !popup.isConnected) popup = null;
     for (const link of bar.querySelectorAll(primary)) {
-      const name = link.querySelector('.nav-name').textContent;
-      link.title = rail() ? name : link.hasAttribute('data-sort-label') ? '左键长按拖动排序，或按 Alt + 上下方向键' : '';
+      link.title = !rail() && link.hasAttribute('data-sort-label') ? '左键长按拖动排序，或按 Alt + 上下方向键' : '';
       if (!link.matches(controls)) continue;
       const menu = link.nextElementSibling;
       if (menu.dataset.open == null) menu.dataset.open = String(!menu.hidden);
@@ -153,6 +189,7 @@ export function bindSidebar(bar, user, expanded, previous) {
   function toggle(button) {
     const menu = button.nextElementSibling;
     if (rail() && button.matches(controls)) {
+      hideLabel();
       const closing = popup === menu;
       closePopup();
       if (closing) return;
@@ -185,7 +222,11 @@ export function bindSidebar(bar, user, expanded, previous) {
     if (!indicator.hidden) origin = indicator.getBoundingClientRect();
     indicator.getAnimations().forEach(animation => animation.cancel());
   }
-  document.addEventListener('keydown',e => { if (e.key==='Escape' && !bar.querySelector('.sorting')) closePopup(true); },{signal});
+  document.addEventListener('keydown',e => {
+    if (e.key !== 'Escape') return;
+    if (!bar.querySelector('.sorting')) closePopup(true);
+    hideLabel();
+  },{signal});
   function dismiss(e) {
     if (popup && !popup.parentElement.contains(e.target)) closePopup();
   }

@@ -123,13 +123,17 @@ async function visibleRecord(db, actor, record) {
     throw new HttpError(404, '申请不存在或当前账号无权查看。');
   }
 
+  const frozen = tasks.some(task => task.passedIds.length > 0);
   const current = mine.map(task => {
     const node = byId.get(task.nodeId);
     return { nodeId: node.id, name: node.name, grantKind: task.grantKind, mode: node.mode, dueAt: task.dueAt, visibleFields:node.visibleFields,
       allowReturn: node.allowReturn !== false, allowTransfer: node.allowTransfer, allowCountersign: node.allowCountersign,
-      requireOpinion: node.requireOpinion, fieldPermissions: node.fieldPermissions ?? {}, alreadyPassed:task.passedIds.length };
+      requireOpinion: node.requireOpinion, fieldPermissions: Object.fromEntries(
+        Object.entries(node.fieldPermissions ?? {}).map(([key,value])=>[key,frozen && value==='edit'?'read':value])), alreadyPassed:task.passedIds.length };
   });
   const { nodes, execution, sourceDefinition, ...detail } = record;
+  // Approval snapshots remain server-side, even when later readers have broader access.
+  detail.history = record.history.map(({approvedForm, ...entry}) => entry);
   const ccSignTasks = tasks.filter(task=>!mine.includes(task) && byId.has(task.nodeId) && ccSigner(actor,record,task))
     .map(task=>({nodeId:task.nodeId,name:byId.get(task.nodeId).name,grantKind:task.grantKind,copyOnly:true,allowCountersign:true}));
   const restricted = !owner && !manages && execution;
@@ -500,7 +504,7 @@ export function mountWorkflows(app, { pool, transaction, audit, identity, text }
       if (record.execution && record.lockVersion!==body.lockVersion || !record.execution && record.step!==body.step) {
         throw new HttpError(409,'审批节点已变更，请重新打开。');
       }
-      if (body.decision==='withdraw' && !detail.canWithdraw) throw new HttpError(403,'只能在首个审批处理前撤回自己的申请。');
+      if (body.decision==='withdraw' && (!detail.canWithdraw || (actor.agentScopes && !hasAccess(actor,'apply',record.kind)))) throw new HttpError(403,'只能在首个审批处理前撤回自己的申请。');
       const result=record.execution
         ? await performDecision(db,record,actor,body,comment,identity)
         : await performLegacyDecision(db,record,actor,body,comment);
@@ -601,6 +605,7 @@ async function performDecision(db,record,actor,body,comment,identity) {
     const allowed=Object.keys(body.changes);
     if (allowed.some(key => node.fieldPermissions?.[key]!=='edit')) throw new HttpError(403,'表单包含当前节点无权编辑的字段。');
     if (allowed.length) {
+      if (active.some(item=>item.passedIds.length)) throw new HttpError(409,'会签已有同意记录，表单已锁定。如需修改请先退回。');
       formData=workflowFormData(record.formSchema,{...formData,...body.changes},record.kind,
         {initiatorId:record.applicantId,initiatorName:record.applicantName});
       await resolveLedgerFields(db,actor,record.formSchema,formData,record.formData);
@@ -631,7 +636,15 @@ async function performDecision(db,record,actor,body,comment,identity) {
   else await db.query('UPDATE workflow_tasks SET passed_ids=$3 WHERE request_id=$1 AND node_id=$2',[record.id,node.id,passed]);
   const status=await pump(db,record,execution);
   if (status==='pending') await notify(db,record,[record.applicantId],'节点已处理 · '+node.name);
-  return persist(db,record,execution,status,[...record.history,logEntry(actor,node,'approve',comment)],formData);
+  return persist(db,record,execution,status,[...record.history,logEntry(actor,node,'approve',comment,{version:record.lockVersion+1,approvedForm:formData})],formData);
+}
+
+export async function cleanWorkflowUploads(db) {
+  return db.query(`WITH stale AS (
+    SELECT f.id FROM workflow_files f WHERE f.request_id IS NULL AND f.created_at < now()-interval '7 days'
+      AND NOT EXISTS (SELECT FROM attachments a WHERE a.workflow_file_id=f.id)
+    ORDER BY f.created_at LIMIT 50 FOR UPDATE OF f SKIP LOCKED
+  ) DELETE FROM workflow_files f USING stale WHERE f.id=stale.id AND f.request_id IS NULL`);
 }
 
 export async function processWorkflowTimeouts(pool,transaction,audit) {
@@ -659,7 +672,7 @@ export async function processWorkflowTimeouts(pool,transaction,audit) {
         }
         if (expired && node.timeoutAction==='approve') {
           execution.done.push(node.id);
-          history=[...history,logEntry(null,node,'auto-approve','节点超时')];
+          history=[...history,logEntry(null,node,'auto-approve','节点超时',{version:record.lockVersion+1,approvedForm:record.formData})];
           continue;
         }
         if (!task.reminded || expired && (Date.parse(task.reminded)<Date.parse(task.due) || Date.parse(task.reminded)<Date.now()-86400000)) {

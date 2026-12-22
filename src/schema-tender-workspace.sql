@@ -1,5 +1,7 @@
 ALTER TABLE tender_drafts ADD COLUMN IF NOT EXISTS lot_id integer REFERENCES tender_lots(id);
-CREATE UNIQUE INDEX IF NOT EXISTS tender_draft_lot_idx ON tender_drafts(lot_id) WHERE lot_id IS NOT NULL;
+ALTER TABLE tender_drafts ADD COLUMN IF NOT EXISTS edition smallint NOT NULL DEFAULT 1;
+CREATE UNIQUE INDEX IF NOT EXISTS tender_draft_edition_idx ON tender_drafts(lot_id,edition);
+DROP INDEX IF EXISTS tender_draft_lot_idx;
 CREATE TABLE IF NOT EXISTS tender_sources (
  id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  draft_id integer NOT NULL REFERENCES tender_drafts(id), name text NOT NULL,

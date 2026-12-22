@@ -46,6 +46,7 @@ test('保存招标原件与补遗、OCR 校对、版本冲突和手工摘录', {
   const {rows:[draft]}=await pool.query(`INSERT INTO tender_drafts(owner_id,title,content,analysis,requirements)
     VALUES($1,'标书','当前正文','{"items":[]}','上一版要求') RETURNING id`,[user.id]);
   const app=express();
+  app.use(express.json());
   app.use((req,_res,next)=>{req.user=user;next();});
   mountTenderSources(app,{pool,audit:async()=>{},ownedDraft:async(req,db=pool,lock=false)=>{
     const {rows:[row]}=await db.query('SELECT id,revision,requirements FROM tender_drafts WHERE id=$1'+(lock ? ' FOR UPDATE' : ''),[req.params.draftId]);
@@ -89,10 +90,42 @@ test('保存招标原件与补遗、OCR 校对、版本冲突和手工摘录', {
   const list=(await (await fetch(endpoint)).json()).items;
   assert.equal(list.length,2);assert.equal(list[1].label,'【补遗第2版｜补遗.pdf】');
   const raw=await (await fetch(endpoint+'/'+second.id+'/text')).json();assert.match(raw.text,/人工摘录/);
-  const long=await request({bytes:Buffer.concat([pdf,Buffer.from('long')]),fields:{revision:3,requirements:'a'.repeat(60000),extracted:'长文本'},expected:201});
+  async function remove(id,revision,expected,headers={}) {
+    const response=await fetch(endpoint+'/'+id,{method:'DELETE',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify({revision})});
+    const result=await response.json();
+    assert.equal(response.status,expected,JSON.stringify(result));
+    return result;
+  }
+  await remove(first.id,2,409);
+  await remove(first.id,3,409,{'x-unbound':'1'});
+  await remove(second.id+1,3,404);
+  await pool.query("UPDATE tender_drafts SET analysis='{}' WHERE id=$1",[draft.id]);
+  const deleted=await remove(first.id,3,200);
+  assert.equal(deleted.requirements,'保留未保存的编辑\n\n'+raw.text);
+  assert.equal(deleted.excerptRemoved,true);
+  assert.equal(deleted.revision,4);
+  assert.equal((await fetch(endpoint+'/'+first.id)).status,404);
+  assert.equal((await pool.query('SELECT analysis FROM tender_drafts WHERE id=$1',[draft.id])).rows[0].analysis,null);
+  const again=await request({fields:{revision:4,extracted:'第二份原件',kind:'original'},expected:201});
+  assert.match(again.requirements,/招标文件第3版/);
+  assert.equal((await remove(again.id,5,200)).requirements,deleted.requirements);
+  await pool.query("UPDATE tender_drafts SET requirements='修改后的摘录' WHERE id=$1",[draft.id]);
+  const last=await remove(second.id,6,200);
+  assert.equal(last.excerptRemoved,false);
+  assert.equal(last.requirements,'修改后的摘录');
+  assert.deepEqual((await (await fetch(endpoint)).json()).items,[]);
+  const long=await request({bytes:Buffer.concat([pdf,Buffer.from('long')]),fields:{revision:7,requirements:'a'.repeat(60000),extracted:'长文本'},expected:201});
   assert.ok(long.requirements.length>60000);
   const scratch=await mkdtemp(join(tmpdir(),'test-tender-scan-'));
   t.after(()=>rm(scratch,{recursive:true,force:true}));
+  await writeFile(join(scratch,'sample.txt'),'第一章 投标要求\n设备交付期限为三十天。');
+  await promisify(execFile)('soffice',['-env:UserInstallation=file://'+scratch+'/profile','--headless','--convert-to','doc:MS Word 97','--outdir',scratch,join(scratch,'sample.txt')]);
+  const word=await readFile(join(scratch,'sample.doc'));
+  for (const bytes of [word,Buffer.concat([word,Buffer.alloc(305,1)])]) {
+    const preview=await request({path:'/preview',bytes,name:'测试.doc'});
+    assert.match(preview.text,/设备交付期限为三十天/);
+    assert.match(preview.text,/【章节｜第一章 投标要求】/);
+  }
   await writeFile(join(scratch,'text.pdf'),pdf);
   await promisify(execFile)('pdftoppm',['-f','1','-l','1','-scale-to','1400','-png','-singlefile',join(scratch,'text.pdf'),join(scratch,'scan')]);
   const scan=await request({path:'/preview',bytes:await readFile(join(scratch,'scan.png')),name:'扫描.png'});

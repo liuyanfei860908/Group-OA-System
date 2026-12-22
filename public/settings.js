@@ -4,11 +4,11 @@ import { btn, escape, field, head, icon, input, linkBtn, list, ordinary, panel, 
 export const settingsNames = {
   settings: '系统版本维护', backup:'自动备份', storage: '存储池管理', dictionaries: '数据字典维护',
   branches: '组织架构管理', audit: '系统操作记录',
-  themes: '系统主题设置', 'tender-models': '模型API接入', 'workflow-settings': '审批流程管理'
+  themes: '系统主题设置', 'agent-cli': '模型与智能体接入', 'workflow-settings': '审批流程管理'
 };
 export const settingsMenu = [
   'settings', 'themes', 'storage', 'dictionaries', 'branches', 'workflow-settings',
-  'audit', 'tender-models',
+  'audit', 'agent-cli',
 ].map(page => [page, settingsNames[page]]);
 
 export function settingsMenuMarkup(order, selected) {
@@ -20,6 +20,18 @@ export function settingsMenuMarkup(order, selected) {
       (page === selected ? ' active" aria-current="page' : '') + '" href="' + escape(routeUrl(page)) + '">' +
       label + '</a></li>';
   }).join('');
+}
+
+export function accessHeading(models) {
+  const title = settingsNames['agent-cli'];
+  const subtitle = models ? '配置可用于标书制作的模型。API 密钥由服务器加密保存。' :
+    '签发人按模块、操作和流程选择权限。每次调用均受账号当前权限和数据范围限制。';
+  const actions = models ? '' : btn('下载本机连接器','id="agent-download"') +
+    btn('签发令牌','id="agent-issue"','primary');
+  const tab = (active, href, label) => '<a class="tab' + (active ? ' active" aria-current="page' : '') +
+    '" href="' + href + '">' + label + '</a>';
+  return head(title,subtitle,actions) + '<nav class="tabs" aria-label="' + title + '">' +
+    tab(!models,'#agent-cli','智能体接入（MCP）') + tab(models,'#agent-cli?view=models','模型 API 接入') + '</nav>';
 }
 
 export function deleteSettingButton(kind, id, name, label = '删除') {
@@ -58,14 +70,26 @@ export function themeChoices({ choices, defaultTheme, selectedTheme }) {
 }
 
 export async function versionMaintenancePage(view) {
-  const backup = view === 'backup';
-  const action = backup ? btn('刷新状态', 'data-action="refresh-backup"') : linkBtn('打开下载页', '/android');
+  const current = ['backup','desktop'].includes(view) ? view : 'settings';
+  const action = current === 'backup' ? btn('刷新状态', 'data-action="refresh-backup"') :
+    current === 'settings' ? linkBtn('打开下载页', '/android') : '';
   const heading = head(settingsNames.settings, '', action) +
     '<nav class="tabs" aria-label="系统版本维护">' +
-    [['settings', '版本发布'], ['backup', settingsNames.backup]].map(([key, label]) =>
-      '<a class="tab' + (key === (backup ? 'backup' : 'settings') ? ' active" aria-current="page' : '') +
-      '" href="' + routeUrl('settings', key === 'backup' ? { view: key } : {}) + '">' + label + '</a>').join('') + '</nav>';
-  return heading + '<div class="stack maintenance">' + (backup ? await backupPage() : await releasePage()) + '</div>';
+    [['settings', '安卓发布'], ['desktop', '电脑端更新'], ['backup', settingsNames.backup]].map(([key, label]) =>
+      '<a class="tab' + (key === current ? ' active" aria-current="page' : '') +
+      '" href="' + routeUrl('settings', key === 'settings' ? {} : { view:key }) + '">' + label + '</a>').join('') + '</nav>';
+  const content = current === 'backup' ? await backupPage() : current === 'desktop' ? await desktopPage() : await releasePage();
+  return heading + '<div class="stack maintenance">' + content + '</div>';
+}
+
+async function desktopPage() {
+  const {items} = await api('/admin/desktop-releases');
+  return panel('电脑端更新记录', table([
+    ['版本', row => ordinary(row.version)],
+    ['更新时间（北京）', row => time(row.publishedAt) + (row.backfilled ? '<small>（构建时间）</small>' : '')],
+    ['更新说明', row => '<span class="prewrap">' + escape(row.notes) + '</span>'],
+    ['状态', row => row.current ? '<strong>当前版本</strong>' : '历史版本'],
+  ], items, '暂无电脑端更新记录'));
 }
 
 async function releasePage() {
@@ -79,7 +103,7 @@ async function releasePage() {
     field('发布说明', '<textarea name="notes" rows="2" maxlength="1000" required></textarea>') +
     '<small id="apk-help">支持 20 MB 以内的正式签名 APK。发布后，登录页二维码将提供该版本。</small>' +
     '<div class="button-group"><button type="submit" class="btn primary">发布版本</button></div></div></form>' +
-    panel('发布记录', table([
+    panel('安卓发布记录', table([
       ['版本', release => ordinary(release.versionName)], ['版本编号', release => ordinary(release.versionCode)],
       ['发布时间', release => time(release.publishedAt)], ['说明', release => '<span class="prewrap">' + escape(release.notes) + '</span>'],
       ['状态', release => release.versionCode === items[0].versionCode ? '当前版本' : '历史版本'],

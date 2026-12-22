@@ -11,15 +11,16 @@ import { ledgerReviewNotices, mountLedger } from './ledger.js';
 import { tenderProposalReviewNotice } from './tender-library.js';
 import { tenderReviewNotice } from './tender-projects.js';
 import { audit, bootstrapAdmin, initializeDatabase, mountPlatform, permit, transaction } from './platform.js';
-import { mountSoftwareVersion } from './settings.js';
-import { processWorkflowTimeouts, workflowReviewNotices } from './workflows.js';
+import { initializeDesktopRelease, mountSoftwareVersion } from './settings.js';
+import { cleanWorkflowUploads, processWorkflowTimeouts, workflowReviewNotices } from './workflows.js';
 import { deliverWorkflowNotices } from './workflow-delivery.js';
+import { connectorPackage, macConnector } from './connector-package.js';
 import { mountReviewInbox } from './review-inbox.js';
 
 const publicDir = fileURLToPath(new URL('../public/', import.meta.url));
 const indexFile = fileURLToPath(new URL('../public/index.html', import.meta.url));
 const helpDir = fileURLToPath(new URL('./help/', import.meta.url));
-const uploadRoute = /^\/(?:ledger\/(?:projects|contracts|changes|invoices|payments)\/\d+\/attachments|excel\/(?:projects|contracts|changes|invoices|payments)\/precheck|contract-import\/confirm|invoice-import\/(?:preview|confirm)|input-invoices|receipts|admin\/android-releases|chat\/(?:group|branch|project|direct)\/\d+\/messages|tenders\/(?:patterns|drafts\/\d+\/studio\/import|drafts\/\d+\/sources(?:\/preview)?|lots\/\d+\/files|library(?:\/certificate-preview|\/\d+\/versions\/\d+\/files|\/proposals\/\d+\/decision)?|drafts\/\d+\/materials\/[a-f0-9]{64}\/files))\/?$/i;
+const uploadRoute = /^\/(?:ledger\/(?:projects|contracts|changes|invoices|payments)\/\d+\/attachments|excel\/(?:projects|contracts|changes|invoices|payments)\/precheck|contract-import\/confirm|invoice-import\/(?:preview|confirm)|input-invoices|receipts|admin\/android-releases|chat\/(?:group|branch|project|direct)\/\d+\/messages|tenders\/(?:drafts\/\d+\/bid\/(?:files|office|price\/import)|archives\/\d+\/signed|patterns|drafts\/\d+\/studio\/import|drafts\/\d+\/sources(?:\/preview)?|lots\/\d+\/files|library(?:\/certificate-preview|\/\d+\/versions\/\d+\/files|\/proposals\/\d+\/decision)?|drafts\/\d+\/materials\/[a-f0-9]{64}\/files))\/?$/i;
 
 function requestOrigin(req) {
   const origin = req.get('Origin');
@@ -62,6 +63,10 @@ export function createApp({ pool, attachmentDir, secureCookies = false, appOrigi
       'X-Content-Type-Options': 'nosniff',
       'X-Frame-Options': 'DENY',
     });
+    if (req.path === '/bid-office/frame.html') res.set({
+      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+      'X-Frame-Options': 'SAMEORIGIN',
+    });
     if (secureCookies) res.set('Strict-Transport-Security', 'max-age=31536000');
     if (secureCookies && !req.secure && req.path !== '/api/health') throw new HttpError(403, '请通过 HTTPS 访问。');
     next();
@@ -69,7 +74,7 @@ export function createApp({ pool, attachmentDir, secureCookies = false, appOrigi
 
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
-    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    if (req.path !== '/mcp' && ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
 
     const origin = requestOrigin(req);
     const effectiveOrigin = configuredOrigin || `${req.protocol}://${req.get('Host')}`;
@@ -85,7 +90,8 @@ export function createApp({ pool, attachmentDir, secureCookies = false, appOrigi
   });
 
   app.use('/api/tenders', express.json({ limit: '12mb' }));
-  app.use('/api', express.json({ limit: '256kb' }));
+  const json = express.json({limit:'256kb'});
+  app.use('/api', (req,res,next)=>req.path==='/mcp' ? next() : json(req,res,next));
   mountSoftwareVersion(app, pool);
   mountAndroidDownloads(app, { pool, attachmentDir });
   const auth = mountPlatform(app, { pool, workNotices, secureCookies, checkHostDirectory, listHostDirectories, attachmentDir });
@@ -109,7 +115,23 @@ export function createApp({ pool, attachmentDir, secureCookies = false, appOrigi
   }, auth, (req, _res, next) => {
     if (req.user.mustChangePassword) throw new HttpError(403, '请先修改初始密码。');
     next();
-  }, express.static(helpDir, { index: false, dotfiles: 'deny', fallthrough: false }));
+  });
+  app.get('/help/oa-connector-macos.json',async (_req,res)=>{
+    const {sha256,version}=await macConnector();
+    res.json({sha256,version});
+  });
+  app.get('/help/oa-connector-macos.pkg',async (_req,res)=>{
+    const {data}=await macConnector();
+    if (!data) throw new HttpError(404,'暂无可下载的正式安装包。');
+    res.attachment('oa-connector-macos.pkg').type('application/octet-stream').send(data);
+  });
+  for (const platform of ['macos','windows']) {
+    const filename='oa-connector-'+platform+'.zip';
+    app.get('/help/'+filename,async (_req,res)=>{
+      res.attachment(filename).type('application/zip').send(await connectorPackage(platform));
+    });
+  }
+  app.use('/help',express.static(helpDir, { index: false, dotfiles: 'deny', fallthrough: false }));
   app.use(express.static(publicDir, { index: false, dotfiles: 'deny' }));
   app.get(/.*/, (req, res, next) => {
     if (!req.accepts('html')) return next(new HttpError(404, '资源不存在。'));
@@ -148,7 +170,9 @@ async function start() {
       username: process.env.BOOTSTRAP_ADMIN_USERNAME,
       password: process.env.BOOTSTRAP_ADMIN_PASSWORD,
     });
+    await initializeDesktopRelease(pool);
     const server = app.listen(port, host, () => console.log(`某某集团OA办公管理平台监听 ${host}:${port}`));
+    let nextCleanup = Date.now() + 3600000;
     let checkingTimeouts = false;
     const timer = setInterval(async () => {
       if (checkingTimeouts) return;
@@ -156,6 +180,10 @@ async function start() {
       try {
         await processWorkflowTimeouts(pool, transaction, audit);
         await deliverWorkflowNotices(pool);
+        if (Date.now() >= nextCleanup) {
+          await cleanWorkflowUploads(pool);
+          nextCleanup = Date.now() + 3600000;
+        }
       }
       catch (error) { console.error('工作流超时处理', error.message); }
       finally { checkingTimeouts = false; }

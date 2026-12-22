@@ -4,20 +4,20 @@ import { btn, icon } from './ui.js';
 export const androidApp = navigator.userAgent.includes('MoumouAndroid');
 
 export function browserQrToggle() {
-  return '<button type="button" class="login-mode-corner" data-qr-open aria-label="App 扫码登录" ' +
-    'aria-controls="login-qr-panel" title="App 扫码登录"><span class="login-corner-code" aria-hidden="true">' +
-    '<i></i><i></i><i></i></span></button>';
+  return '<div class="login-alternate"><button type="button" data-qr-open aria-controls="login-qr-panel">' +
+    '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">' +
+    '<rect x="3" y="3" width="6.5" height="6.5" rx="1"/><rect x="14.5" y="3" width="6.5" height="6.5" rx="1"/>' +
+    '<rect x="3" y="14.5" width="6.5" height="6.5" rx="1"/><path d="M14 14h3v3h4v4m-7-3v3h3m4-7h.01"/></svg>扫码登录</button></div>';
 }
 
 export function browserQrMarkup() {
   return '<section id="login-qr-panel" class="login-form qr-login" aria-labelledby="login-qr-heading" hidden>' +
-    '<button type="button" class="login-mode-corner" data-qr-back aria-label="返回密码登录" aria-controls="login-form" ' +
-    'title="返回密码登录">' + icon('keyboard') + '</button>' +
-    '<header><h2 id="login-qr-heading">App 扫码登录</h2>' +
+    '<header><h2 id="login-qr-heading">扫码登录</h2>' +
     '<p>打开已登录的安卓 App，在账号菜单点「扫码登录」。</p></header>' +
     '<div class="qr-login-frame"><img class="qr-login-code" alt="App 登录二维码" hidden></div>' +
     '<p class="qr-login-status" role="status"></p>' +
-    '<div class="button-group">' + btn('刷新二维码', 'data-qr-refresh') + '</div></section>';
+    '<div class="button-group">' + btn('刷新二维码', 'data-qr-refresh') + '</div>' +
+    '<div class="login-alternate"><button type="button" data-qr-back aria-controls="login-form">' + icon('lock') + '账号登录</button></div></section>';
 }
 
 export function bindBrowserQr(root, onLogin) {

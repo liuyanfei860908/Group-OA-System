@@ -169,8 +169,7 @@ async function editor(id,page) {
     const records=await api(base+'/archives'+query({projectId:p.id,page}));
     archives=panel('项目标书存档',table([
       ['标书名称',item=>ordinary(item.title)],['标包',item=>ordinary(item.lotName)],['版本',item=>String(item.revision)],['定稿时间',item=>time(item.archivedAt)],
-      ['下载',item=>linkBtn('Word','/api/tenders/archives/'+item.id+'/export','small')+
-        (item.hasPdf?linkBtn('PDF','/api/tenders/archives/'+item.id+'/export?format=pdf','small'):'')],
+      ['下载',item=>linkBtn('全部归档文件',route('archive',{archiveId:item.id}),'small')],
     ],records.items,'暂无可查看的标书存档')+pagination('projects',records,{projectId:p.id}));
   }
   const management=p.id && !p.pendingReview ? deleteButton(p) : '';

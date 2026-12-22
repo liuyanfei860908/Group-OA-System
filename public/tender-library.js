@@ -3,8 +3,8 @@ import { btn, escape, field, head, icon, input, linkBtn, list, panel, query, rou
 
 const base = '/tenders/library';
 export const knowledgeGroups = [
-  {id:'company',name:'公司知识库',items:{performance:'公司业绩',company:'公司资质',company_other:'其他'}},
-  {id:'supplier',name:'供应商知识库',items:{supplier_performance:'公司业绩',supplier:'公司资质',report:'检测报告'}},
+  {id:'company',name:'内部资料库',items:{performance:'公司业绩',company:'公司资质',company_other:'其他'}},
+  {id:'supplier',name:'外部资料库',items:{supplier_performance:'公司业绩',supplier:'公司资质',report:'检测报告'}},
 ];
 const kinds = {
   performance:'公司业绩',company:'公司资质',company_other:'公司其他资料',
@@ -477,6 +477,21 @@ function manageVersion(item,directory,refresh) {
   };
 }
 
+function bindSearch(form, run) {
+  let timer;
+  form.oninput = event => {
+    clearTimeout(timer);
+    if (!event.isComposing) timer = setTimeout(() => {
+      if (form.isConnected) form.requestSubmit();
+    },300);
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    clearTimeout(timer);
+    run();
+  };
+}
+
 export function tenderLibraryPage(kind) {
   const group=knowledgeGroups.find(entry=>Object.hasOwn(entry.items,kind));
   const tabs=Object.entries(group.items).map(([key,label])=>
@@ -484,7 +499,7 @@ export function tenderLibraryPage(kind) {
     escape(routeUrl('tenders',{view:'library',kind:key}))+'">'+escape(label)+'</a>').join('');
   return head(group.name)+'<nav class="tabs" aria-label="资料分类">'+tabs+'</nav>'+'<div data-tender-library="'+escape(kind)+'" class="stack">'+panel('资料档案',
     '<div class="panel-body tender-library-tools"><form class="tender-library-search library-category-search" data-lib-search>'+
-    field('关键词',input('q','','type="search" placeholder="名称、编号或型号"'))+submit('查询')+'</form>'+
+    field('关键词',input('q','','type="search" maxlength="160" placeholder="名称、单位、编号或型号，多个关键词用空格分隔"'))+submit('查询')+'</form>'+
     '<div data-lib-message role="status" class="form-error" hidden></div></div><div data-lib-list></div>',
     '<div class="button-group">'+
     btn('新增'+kinds[kind],'data-create-kind="'+kind+'"','small primary','add')+
@@ -523,7 +538,7 @@ export async function bindTenderLibrary(root=document) {
         command('删除','delete-record',item.versionId,'small danger')+'</div>','library-record-actions']);
     container.innerHTML=table(columns,rows,'暂无符合条件的资料')+paging(result);
   }
-  filters.onsubmit=event=>{event.preventDefault();page=1;void refresh().catch(error=>showError(region,error.message));};
+  bindSearch(filters,()=>{page=1;void refresh().catch(error=>showError(region,error.message));});
   region.onclick=event=>{
     const target=event.target.closest('button');
     if (!target || !directory) return;
@@ -546,7 +561,7 @@ export async function bindTenderLibrary(root=document) {
 }
 
 async function browseContracts(directory,refresh) {
-  const dialog=modal('归集已复核对上合同','<form data-find-contract class="button-group">'+input('q','','type="search" placeholder="签约乙方、项目或合同" aria-label="搜索合同"')+
+  const dialog=modal('归集已复核对上合同','<form data-find-contract class="button-group">'+input('q','','type="search" maxlength="160" placeholder="签约方、项目或合同，支持空格分词" aria-label="搜索合同"')+
     submit('查询')+'</form><div data-contracts></div>');
   let rows=[],page=1,serial=0;
   const form=dialog.querySelector('form');
@@ -561,7 +576,7 @@ async function browseContracts(directory,refresh) {
         ['可归集原件',row=>Number(row.proofCount)+' 份'],['操作',row=>command(row.branchId ? '归集' : '指定单位后归集','contract',row.id)]],rows,'暂无待归集的已复核对上合同')+paging(result);
     } catch(error) {showError(dialog,error.message);}
   }
-  form.onsubmit=event=>{event.preventDefault();page=1;void load();};
+  bindSearch(form,()=>{page=1;void load();});
   dialog.addEventListener('click',event=>{
     const target=event.target.closest('[data-lib]');
     if (!target) return;
@@ -580,7 +595,7 @@ export async function pickTenderLibrary(form,itemKey) {
   if (!draftId) throw new Error('请先保存标书草稿。');
   const endpoint='/tenders/drafts/'+draftId+'/library';
   const dialog=modal('从资料库选择证明原件','<form data-candidate-search class="form-grid">'+kindSelect('')+
-    field('关键词',input('q','','type="search" maxlength="160"'))+
+    field('关键词',input('q','','type="search" maxlength="160" placeholder="多个关键词用空格分隔"'))+
     field('供应商',input('supplier','','type="search" maxlength="160"'))+
     field('产品类别',input('category','','type="search" maxlength="160"'))+
     field('产品型号',input('model','','type="search" maxlength="160"'))+submit('筛选')+'</form>'+
@@ -609,7 +624,7 @@ export async function pickTenderLibrary(form,itemKey) {
     } catch(error) { showError(dialog,error.message); }
   }
   sync();
-  search.onsubmit=event=>{event.preventDefault();page=1;void load();};
+  bindSearch(search,()=>{page=1;void load();});
   container.onchange=event=>{
     if (!event.target.dataset.file) return;
     const fileId=Number(event.target.dataset.file);

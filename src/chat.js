@@ -174,7 +174,7 @@ export function mountChat(app, { pool, transaction, workNotices }) {
   },receiveMedia,async (req,res)=>{
     const {kind}=req.chatGroup;
     const {body:caption,replyTo,clientId,mediaKind,durationMs}=req.body ?? {};
-    const attachment=req.is('multipart/form-data') ? attachmentData(req.file,mediaKind) : null;
+    const attachment=req.file || req.is('multipart/form-data') ? attachmentData(req.file,mediaKind) : null;
     const fallback=attachment?.kind==='voice' ? '[语音消息]' : attachment ? '[文件] '+attachment.name : '';
     const body=attachment && (caption==null || typeof caption==='string' && !caption.trim()) ? fallback : caption;
     if (typeof body !== 'string' || !body.trim() || !body.isWellFormed() || body.includes('\0') || [...body].length > 2000) {

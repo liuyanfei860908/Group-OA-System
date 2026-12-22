@@ -1,7 +1,7 @@
 import { api, session } from './client.js';
 import { btn, empty, escape, field, head, input, linkBtn, panel, query, routeUrl, select, table, time } from './ui.js';
 import { workflowInitiatorField, workflowKinds } from './workflow-fields.js?v=workflow-initiator-link';
-import { workflowFormFields, readWorkflowForm, bindWorkflowFormFields } from './workflow-form-editor.js?v=workflow-initiator-link';
+import { workflowFormFields, readWorkflowForm, bindWorkflowFormFields } from './workflow-form-editor.js?v=review-1218';
 
 const statuses={pending:'审批中',approved:'已通过',returned:'已退回',withdrawn:'已撤回',rejected:'已驳回'};
 const decisions={approve:'通过',return:'退回',withdraw:'撤回',resubmit:'重新提交',transfer:'转办',addsign:'加签',

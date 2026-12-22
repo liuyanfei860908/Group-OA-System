@@ -20,10 +20,10 @@ export async function dashboard(){
     ['已出结果',won+lost],['中标',won],['未中标',lost],['中标率',won+lost?(100*won/(won+lost)).toFixed(1)+'%':'—']])+
     '<section class="panel"><div class="panel-head"><h2>标包进度</h2></div>'+table([
       ['项目 / 标包',r=>esc(r.label)],['投标截止',r=>esc(time(r.deadline))+'<small class="secondary">'+due(r.deadline)+'</small>'],
-      ['制作进度',r=>r.archived?'已归档':r.written?'待审查':r.clauses?'准备资料':r.draft?'待解析':'未开始'],
-      ['已确认 / 条款',r=>r.confirmed+' / '+(r.clauses||0)],
-      ['待补 / 废标风险',r=>r.draft?linkBtn(r.missing+' / '+r.risks,routeUrl('tenders/'+r.draft,{view:'make',step:r.missing?2:5}),'small'):'—'],['投标结果',r=>({won:'中标',lost:'未中标',pending:'待登记',withdrawn:'撤回',cancelled:'取消'})[r.result]||'待登记'],
-      ['操作',r=>linkBtn(r.draft?'继续制作':'进入制作',routeUrl('tenders'+(r.draft?'/'+r.draft:''),{view:'make',lotId:r.id,step:r.written?5:r.clauses?2:0}),'small primary')]
+      ['制作进度',r=>r.archived?'已归档':r.clauses&&!r.missing?'待核验':r.clauses?'逐章编制':r.draft?'待解析':'未开始'],
+      ['已确认 / 章节',r=>r.confirmed+' / '+(r.clauses||0)],
+      ['待处理 / 有变更',r=>r.draft?linkBtn(r.missing+' / '+r.risks,routeUrl('tenders/'+r.draft,{view:'make',step:r.missing?2:5}),'small'):'—'],['投标结果',r=>({won:'中标',lost:'未中标',pending:'待登记',withdrawn:'撤回',cancelled:'取消'})[r.result]||'待登记'],
+      ['操作',r=>linkBtn(r.draft?'继续制作':'进入制作',routeUrl('tenders'+(r.draft?'/'+r.draft:''),{view:'make',lotId:r.id,step:r.clauses&&!r.missing?5:r.clauses?2:0}),'small primary')]
     ],rows,'暂无可制作的标包')+'</section>';
 }
 
@@ -58,7 +58,11 @@ export function studioLayout(form,d,labels){
   const side=document.createElement('details');
   side.className='panel bid-side';
   side.open=true;
-  side.innerHTML='<summary>AI 助手</summary><div data-job></div><div data-info></div>';
+  side.innerHTML='<summary>AI 助手</summary><button class="btn small bid-width" type="button">加宽助手</button><div class="bid-assistant"><div data-job></div><div data-info></div></div>';
+  const widthButton=side.querySelector('.bid-width');
+  widthButton.onclick=()=>{
+    widthButton.textContent=grid.classList.toggle('bid-wide')?'恢复宽度':'加宽助手';
+  };
   grid.append(main,side);
   form.append(grid);
   const containers=panels.map((p,i)=>{
@@ -178,8 +182,12 @@ export function bindStudio(form,d,state,labels,save,apply,initial){
     find('[data-op=prev]').disabled=!page;
     find('[data-op=next]').disabled=page===6;
     const items=analysis()?.items||[];
-    find('[data-info]').innerHTML='<h3>本标包</h3>'+esc(d.approvedLot.branchName)+'<p>'+items.length+' 条要求 · '+items.filter(x=>x.type==='disqualification').length+' 条废标条款</p><p>'+(s.price?.locked?'报价已锁定 · '+esc(s.price.total):'报价未锁定')+'</p>'+
-      items.filter(x=>x.type==='disqualification').map(x=>'<p>'+esc(x.id+' '+x.requirement)+'</p>').join('');
+    const risks=items.filter(x=>x.type==='disqualification');
+    find('[data-info]').innerHTML='<h3>标包概况<span>'+(s.price?.locked?'报价已锁定':'报价未锁定')+'</span></h3>'+
+      '<div>'+esc(d.approvedLot.branchName)+'</div>'+(s.price?.locked?'<p>投标总价 · '+esc(s.price.total)+'</p>':'')+
+      (analysis()?'<dl class="bid-summary"><div><dt>招标要求</dt><dd>'+items.length+'</dd></div><div><dt>废标条款</dt><dd>'+risks.length+'</dd></div></dl>':'<p>完成解析并核对结果后显示条款统计。</p>')+
+      (risks.length?'<details class="bid-clauses" open><summary>废标条款明细</summary>'+
+        risks.map(x=>'<div class="bid-clause"><b>'+esc(x.id)+'</b><span>'+esc(x.requirement)+'</span></div>').join('')+'</details>':'');
     if(page===1)form.dispatchEvent(new Event('bid-review'));
     if(page===2)recommend().catch(fail);
     if(page===4)chapters();
@@ -190,13 +198,20 @@ export function bindStudio(form,d,state,labels,save,apply,initial){
   async function poll(){
     clearTimeout(pollTimer);
     if(!form.isConnected)return;
+    const previous=task;
     task=await api(root+'/tasks');
     const target=find('[data-job]');
     if(!task.id){target.textContent='准备就绪';return;}
     const running=task.state==='running', done=task.state==='done';
     const stale=task.revision!==rev();
-    target.innerHTML='<h3>'+({analyze:'条款解析',write:'章节起草',check:'资料复查',polish:'选段优化'})[task.kind]+' · '+task.done+'/'+task.total+'</h3>'+
-      '<progress max="'+task.total+'" value="'+task.done+'"></progress><p>'+esc(task.error||({running:'处理中',paused:'已暂停',done:'已完成',failed:'失败'})[task.state])+'</p>'+
+    // Keep the moving highlight and keyboard focus intact across polling updates.
+    if(running && previous?.id===task.id && previous.state==='running' && previous.error===task.error){
+      const bar=target.querySelector('progress');
+      bar.max=task.total;
+      bar.value=task.done;
+      target.querySelector('h3 span').textContent=task.done+' / '+task.total;
+    } else target.innerHTML='<h3>'+({analyze:'条款解析',write:'章节起草',check:'资料复查',polish:'选段优化'})[task.kind]+'<span>'+task.done+' / '+task.total+'</span></h3>'+
+      '<div class="bid-progress'+(running?' is-running':'')+'"><progress aria-label="AI 任务进度" max="'+task.total+'" value="'+task.done+'"></progress></div><p>'+esc(task.error||({running:'处理中',paused:'已暂停',done:'已完成',failed:'失败'})[task.state])+'</p>'+
       (running?button('暂停','pause'):stale?'工作稿已有更新，请重新运行。':!done?button('继续 / 重试','resume'):task.kind==='analyze'?button('核对分析结果','adopt',true):
       (task.results||[]).map((r,i)=>'<details><summary>'+esc(r.section||'修改建议')+'</summary><pre>'+esc(r.text)+'</pre>'+(task.kind==='check'?'':button('对照采用','use-'+i))+'</details>').join('')+
       (task.kind==='write'?button('补齐空缺章节并复查','assemble',true):''));
@@ -407,6 +422,11 @@ export function bindStudio(form,d,state,labels,save,apply,initial){
     if(quoteDirty&&['archive','preview'].includes(intent))throw new Error('请先保存报价。');
     if(['preview','archive'].includes(intent)&&Number(find('[data-layout] [data-resource]')?.value||0)!==Number(s.template?.id||0))throw new Error('请先应用模板。');
   };
+  form.addEventListener('bid-source-removed',()=>{
+    find('[data-save]').textContent='已保存 · V'+rev();
+    show(0);
+    poll().catch(fail);
+  });
   form.addEventListener('bid-sources',()=>{
     if(e.model.value&&find('[data-auto]').checked)act('analyze').catch(fail);
   });

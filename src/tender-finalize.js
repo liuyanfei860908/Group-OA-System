@@ -1,6 +1,7 @@
 import { getAttachmentDirectory } from './settings.js';
 import { storeTenderFiles } from './host-storage.js';
 import {issues,official} from './tender-studio.js';
+import { mountBidArchives } from './bid-archives.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { branchIds } from './branch-scope.js';
 import { HttpError } from './errors.js';
@@ -111,7 +112,7 @@ async function checkCitationScope(db, user, lot, attachments) {
   }
 }
 
-async function approvedSubmission(db, lot) {
+export async function approvedSubmission(db, lot) {
   const { rows: [entry] } = await db.query(`SELECT s.id AS "submissionId",s.project_id AS "projectId",s.lot_ids AS "lotIds",s.reason,
       s.submitted_by AS "submitterId",sh.actor_name AS "submitterName",s.submitted_at AS "submittedAt",
       s.decided_by AS "reviewerId",ah.actor_name AS "reviewerName",s.decided_at AS "approvedAt",
@@ -123,7 +124,7 @@ async function approvedSubmission(db, lot) {
   return entry ?? null;
 }
 
-export function mountTenderFinalize(app, { pool, transaction, audit, attachmentDir, ownedDraft, assertApprovedLot }) {
+export function mountTenderFinalize(app, { pool, transaction, audit, attachmentDir, ownedDraft, assertApprovedLot, chapterMode = false }) {
   const base = '/api/tenders';
   let rendering = false;
   const permit = (req, _res, next) => {
@@ -138,12 +139,13 @@ export function mountTenderFinalize(app, { pool, transaction, audit, attachmentD
     next();
   };
   const archiveSource = 'tender_archives a JOIN tender_drafts d ON d.id=a.draft_id LEFT JOIN tender_projects p ON p.id=a.project_id';
-  const archiveScope = `((a.snapshot IS NULL AND $3 AND d.owner_id=$1)
+  const archiveScope = (chapterMode ? 'd.edition=2 AND ' : '') + `((a.snapshot IS NULL AND $3 AND d.owner_id=$1)
     OR (a.snapshot IS NOT NULL AND ($5 OR (($2::integer[] IS NULL OR (a.snapshot#>>'{lot,branchId}')::integer=ANY($2)) AND (
       ($3 AND $1 IN ((a.snapshot->>'ownerId')::integer,(a.snapshot#>>'{lot,makerId}')::integer))
       OR ($4 AND p.responsible_id=$1 AND ($2 IS NULL OR p.branch_id=ANY($2))) )))))`;
   const archiveActor = user => [user.id, branchIds(user), user.permissions.includes('tender.write'),
     user.permissions.includes('tender.project'), user.permissions.includes('system.admin')];
+  if (!chapterMode) {
   app.get('/api/tenders/drafts/:draftId/check',permit,async(req,res)=>{
     const d=await ownedDraft(req);
     if(!d.lotId)throw new HttpError(409,'请先关联标包。');
@@ -256,6 +258,8 @@ export function mountTenderFinalize(app, { pool, transaction, audit, attachmentD
     res.status(result.created ? 201 : 200).json({ id: result.id });
   });
 
+  }
+  if (chapterMode) mountBidArchives(app,{pool,transaction,audit,archiveForUser,archivePermit});
   async function archiveForUser(req, db) {
     const id = tenderId(req.params.id, '标书存档不存在。', 404);
     const { rows: [archive] } = await db.query(`SELECT a.id,a.title,a.revision,a.archived_at AS "archivedAt",a.snapshot

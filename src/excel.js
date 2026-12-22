@@ -232,7 +232,7 @@ async function getReferences(db, user, kind) {
     supplierNames,
     supplierNumbers,
     branches: new Map(branches.map(item => [keyOf(item.code), item.id])),
-    projects: new Map(projects.flatMap(item => item.branchIds.map(id => [keyOf(id, item.number), item]))),
+    projects: new Map(projects.flatMap(item => item.branchIds.map(id => [keyOf(id, numberKey(item.number)), item]))),
     contracts: new Map(contracts.map(item => [keyOf(item.projectId, item.number), item])),
     originals: new Map(originals.map(item => [keyOf(item.contractId, item.number), item])),
   };
@@ -250,7 +250,7 @@ function prepareInput(user, kind, data, refs) {
   if (!branchId) throw new HttpError(400, branchCode ? '分支机构编码不存在' : '请填写分支机构编码');
   if (!hasBranch(user, Number(branchId))) throw new HttpError(403, '没有权限导入该分支机构的数据');
   if (kind === 'projects') return { ...input, branchId, status: enumValue(input.status, projectStatus) };
-  const project = refs.projects.get(keyOf(branchId, projectNumber));
+  const project = refs.projects.get(keyOf(branchId, numberKey(String(projectNumber))));
   if (!project) throw new HttpError(400, projectNumber ? '所填项目编号在该分支机构不存在' : '请填写项目编号');
   if (kind === 'contracts') {
     const upstream = upstreamNumber && refs.contracts.get(keyOf(project.id, upstreamNumber));

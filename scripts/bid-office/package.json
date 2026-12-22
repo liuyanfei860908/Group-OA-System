@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@docx-editor.dev/core": "2.46.0",
+    "@docx-editor.dev/i18n": "2.46.0",
+    "@docx-editor.dev/react": "2.46.0",
+    "esbuild": "0.28.2",
+    "fflate": "0.8.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

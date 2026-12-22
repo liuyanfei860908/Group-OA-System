@@ -18,8 +18,8 @@ test('证书明确编号及有效期识别，冲突值留给人工确认',()=>{
   const parse=(...texts)=>resolveCertificateFields(texts.map(certificateCandidates));
   const certificate='证 书 编 号：C2024Q001-55\n有效期自 2024年6月1日至2027年5月31日';
   assert.deepEqual(parse(certificate),{fields:{identifier:'C2024Q001-55',validFrom:'2024-06-01',validTo:'2027-05-31'},uncertain:[]});
-  assert.deepEqual(parse('统一社会信用代码 99000000000000000X\n营业期限：2001年8月9日至长期').fields,
-    {identifier:'99000000000000000X',validFrom:'2001-08-09'});
+  assert.deepEqual(parse('统一社会信用代码 91110108710234567A\n营业期限：2001年8月9日至长期').fields,
+    {identifier:'91110108710234567A',validFrom:'2001-08-09'});
   assert.deepEqual(parse('证书号: A12345\n有效期限 2024.02.29 - 2027.02.28','Certificate No.: B999').uncertain,['identifier']);
   assert.deepEqual(parse('成立日期：2020年1月1日\n有效期止：2026-02-30').fields,{});
   assert.deepEqual(parse('证书签发日期：2024年4月10日\n证书有效至\n２０２７年５月３１日').fields,{validTo:'2027-05-31'});
@@ -69,9 +69,10 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
     VALUES('contracts',$1,'台账合同.pdf',$2,'application/pdf',$3,$4)`,[contract,storedName,contractProof.length,uid]);
   const app=express();
   app.use(express.json());
+  const reviewer=await first("INSERT INTO users(username,name,password_hash,branch_id) VALUES('reviewer','复核','disabled',$1) RETURNING id",[b]);
   const admin={id:uid,branchId:null,sectorIds:null,permissions:['system.admin','tender.library','tender.write','tender.sensitive']};
   const maker={id:uid,branchId:b,sectorIds:null,permissions:['tender.write']};
-  app.use((req,_res,next)=>{req.user=({maker,maintainer:{...maker,permissions:['tender.library']},other:{...maker,branchId:a,permissions:['tender.library']}})[req.headers['x-role']] ?? admin;next();});
+  app.use((req,_res,next)=>{req.user=({maker,independent:{...admin,id:reviewer},maintainer:{...maker,id:reviewer,permissions:['tender.library']},other:{...maker,id:reviewer,branchId:a,permissions:['tender.library']}})[req.headers['x-role']] ?? admin;next();});
   mountTenderLibrary(app,{pool:db,assertApprovedLot,attachmentDir:directory,
     permit(user,p){if (!user.permissions.includes(p)) throw Object.assign(new Error('forbidden'),{status:403});},
     async ownedDraft(req,conn,lock,id=req.params.draftId) {
@@ -103,9 +104,12 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
     for (const [name,contents] of files) form.append('files',new Blob([contents]),name);
     return form;
   }
+  const findLibrary=async (kind,q,role='admin')=>
+    (await request('/library?'+new URLSearchParams({kind,q}),'GET',undefined,role)).items;
   const {items:contracts}=await request('/library/contracts');
   assert.equal(contracts[0].branchId,a);
   assert.equal(contracts[0].proofCount,1);
+  assert.equal((await request('/library/contracts?q='+encodeURIComponent('项目 签约 试验'))).items[0].id,contract);
   const unmatched=await first(`INSERT INTO contracts(project_id,number,name,type,party_b,signed_date,amount,status,created_by,updated_by)
     VALUES($1,'c2','待归属','upstream','未登记的乙方',current_date,100,'approved',$2,$2) RETURNING id`,[p,uid]);
   await request('/library','POST',{kind:'performance',contractId:unmatched},'admin',400);
@@ -131,6 +135,8 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
   assert.equal(edited.branchId,b);
   assert.equal(edited.details.partyB,'项目公司');
   assert.equal(edited.details.description,'修订说明');
+  assert.equal((await findLibrary('performance','甲方 修订 手工'))[0].recordId,created.recordId);
+  assert.equal((await findLibrary('performance','修订','other')).length,0);
   assert.equal(edited.validTo,null);
   const data={kind:'performance',contractId:contract,branchId:b,copyContractProofs:true};
   await request('/library','POST',bundle(data,['伪装.bin','invalid']),'admin',400);
@@ -183,6 +189,7 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
   sensitiveFile.set('file',new Blob(['%PDF-id']),'身份证.pdf');
   const sf=await request(sensitiveUrl+'/files','POST',sensitiveFile,'admin',201);
   await request(sensitiveUrl+'/publish','POST');
+  assert.equal((await findLibrary('company','代表人','maintainer')).length,0);
   await request('/library/files/'+sf.id+'?draftId='+draft,'GET',undefined,'maker',404);
   await request(cite,'POST',{revision:2,fileIds:[sf.id]},'maker',409);
   await request(cite,'POST',{revision:2,fileIds:[sf.id]},'admin');
@@ -198,6 +205,9 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
   assert.equal((await request('/library/proposals','GET',undefined,'other')).items.length,0);
   await request('/library/proposals/'+suggested.id+'/file','GET',undefined,'other',404);
   await request(decision,'POST',{status:'approved'},'other',404);
+  assert.equal((await request('/library/proposals','GET',undefined,'admin')).items.length,0);
+  await request(decision,'POST',{status:'approved'},'admin',404);
+  await request(decision,'POST',{status:'rejected',reason:'退回'},'admin',404);
   await db.query('DELETE FROM tender_material_files WHERE id=$1',[external]);
   assert.equal(await request('/library/proposals/'+suggested.id+'/file','GET',undefined,'maintainer'),'%PDF-external');
   const proposalProof=await fetch(host+'/library/proposals/'+suggested.id+'/file?preview=1',{headers:{'x-role':'maintainer'}});
@@ -225,7 +235,7 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
   const requesting=await request(proposalPath(relabeled),'POST',{...proposal,revision:4},'maker',201);
   const approvePath='/library/proposals/'+requesting.id+'/decision';
   await request(approvePath,'POST',{status:'approved',sensitive:true},'maintainer',403);
-  await request(approvePath,'POST',{status:'approved',sensitive:true},'admin');
+  await request(approvePath,'POST',{status:'approved',sensitive:true},'independent');
   await assert.rejects(assertLibrarySnapshotAccess(db,maker,draft,relabeled),error=>error.status===403);
   const {rows:[identity]}=await db.query('INSERT INTO supplier_identities DEFAULT VALUES RETURNING id');
   const supplier=await first("INSERT INTO supplier_catalog(identity_id,name) VALUES($1,'资料测试供应商') RETURNING id",[identity.id]);
@@ -240,6 +250,10 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
   const matching=await request(candidates+'?kind=report&model=S-500&supplier='+encodeURIComponent('测试供应商'),'GET',undefined,'maker');
   assert.equal(matching.items.length,1);
   assert.equal(matching.items[0].supplierId,supplier);
+  assert.equal((await findLibrary('report','ｓ５００ 测试供 板材'))[0].recordId,sr.recordId);
+  for (const q of ['测试供 不存在','%','_','identifier']) assert.equal((await findLibrary('report',q)).length,0);
+  const fuzzy=new URLSearchParams({q:'报告.pdf 供',category:'板',model:'s50',supplier:'商 测试'});
+  assert.equal((await request(candidates+'?'+fuzzy,'GET',undefined,'maker')).items[0].recordId,sr.recordId);
   assert.equal((await request(candidates+'?model=wrong','GET',undefined,'maker')).items.length,0);
   await request('/library/'+sr.recordId,'DELETE');
   assert.equal((await request(candidates+'?kind=report','GET',undefined,'maker')).items.length,0);
@@ -262,6 +276,7 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
   assert.equal(savedCertificate.companyTypeId,typeId);
   assert.equal(savedCertificate.details.subtype,'营业执照副本');
   assert.equal(savedCertificate.details.issuer,undefined);
+  assert.equal((await findLibrary('company','副本 ｃ１２ 项目公司'))[0].recordId,certificate.recordId);
   const dictionaryUrl='/admin/dictionaries/'+typeId;
   await request(dictionaryUrl,'DELETE',undefined,'admin',409);
   await request(certificateUrl+'/publish','POST');
@@ -323,6 +338,9 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
     assert.equal((await db.query("SELECT model FROM tender_models WHERE provider='deepseek'")).rows[0].model,'deepseek-v4-pro');
   } finally { vision.mock.restore(); }
 
+  const vendor=await request('/library','POST',{kind:'supplier',branchId:a,supplierId:supplier,
+    title:'供应资质',details:{identifier:'AB-12',issuer:'检测中心'}},'admin',201);
+  assert.equal((await findLibrary('supplier','检测 供应商 ab1'))[0].recordId,vendor.recordId);
   const categories=[
     {kind:'company_other',title:'项目联络资料',branchId:b,details:{subtype:'技术资料'}},
     {kind:'supplier_performance',title:'供应商案例',branchId:a,supplierId:supplier,details:{project:'案例项目'}},
@@ -335,6 +353,8 @@ test('投标资料的归属、发布、授权、引用及原件保留', { skip: 
     const {items}=await request('/library?kind='+document.kind);
     assert.equal(items.length,1);
     assert.equal(items[0].title,document.title);
+    const terms=document.kind==='company_other'?'技术 联络':'案例 测试供';
+    assert.equal((await findLibrary(document.kind,terms))[0].recordId,result.recordId);
     const visible=await request(candidates+'?kind='+document.kind,'GET',undefined,'maker');
     assert.equal(visible.items.length,1);
     assert.equal(await request('/library/files/'+visible.items[0].files[0].id+'?draftId='+draft,'GET',undefined,'maker'),'%PDF-1.4\n'+document.kind);
